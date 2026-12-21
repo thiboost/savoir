@@ -1,0 +1,696 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.QuizAttemptEntity
+import com.example.data.cloud.UserProfile
+import com.example.ui.CourseUiModel
+import com.example.ui.SavoirUiState
+import com.example.ui.components.CourseCoverImage
+import com.example.ui.components.formatMb
+import com.example.ui.theme.SavoirExtras
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun OfflineScreen(
+    uiState: SavoirUiState,
+    userProfile: UserProfile,
+    isAdmin: Boolean,
+    userDisplayName: String,
+    userEmail: String?,
+    onEditRegistration: () -> Unit,
+    onSignOut: () -> Unit,
+    onSetForceOffline: (Boolean) -> Unit,
+    onDownloadAll: () -> Unit,
+    onClearAll: () -> Unit,
+    onOpenCourse: (String) -> Unit,
+    onOpenQuiz: (String) -> Unit,
+    onRemoveDownload: (String) -> Unit,
+    onBrowseCatalog: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var confirmClearDialog by remember { mutableStateOf(false) }
+
+    val storageFraction = if (uiState.totalCatalogMb > 0f) {
+        (uiState.totalDownloadedMb / uiState.totalCatalogMb).coerceIn(0f, 1f)
+    } else 0f
+
+    if (confirmClearDialog) {
+        AlertDialog(
+            onDismissRequest = { confirmClearDialog = false },
+            title = { Text("Vider le stockage hors-ligne ?") },
+            text = {
+                Text("Les ${uiState.downloadedCourses.size} cours téléchargés seront retirés de l’appareil. Votre progression et vos scores de quiz seront conservés.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearDialog = false
+                        onClearAll()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("Vider")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearDialog = false }) {
+                    Text("Annuler")
+                }
+            },
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        val isWideTop = maxWidth >= 760.dp
+        val isTwoColCourses = maxWidth >= 700.dp
+        val horizontalPad = if (maxWidth >= 600.dp) 24.dp else 18.dp
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = horizontalPad, end = horizontalPad, top = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+        item {
+            Column {
+                Text(
+                    text = "Hors-ligne",
+                    style = MaterialTheme.typography.displayMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "Téléchargements, réseau et compte connecté",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        val accountCard: @Composable (Modifier) -> Unit = { cardMod ->
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = cardMod.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = userDisplayName.ifBlank { "Participant" },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!userEmail.isNullOrBlank()) {
+                                Text(
+                                    text = userEmail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = if (userProfile.role == UserProfile.ROLE_TEACHER) "Enseignant" else "Élève",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+
+                    val workText = if (userProfile.employmentStatus == UserProfile.EMPLOYMENT_EMPLOYED &&
+                        !userProfile.profession.isNullOrBlank()
+                    ) {
+                        userProfile.profession
+                    } else {
+                        "Sans emploi / Étudiant"
+                    }
+                    Text(
+                        text = "${userProfile.age} ans · ${userProfile.city}, ${userProfile.neighborhood}\n$workText · ${userProfile.maritalStatus}\nIT : ${userProfile.itTrack} · Maths : ${userProfile.mathLevel} · Physique : ${userProfile.physicsLevel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (isAdmin) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = "Administrateur",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onEditRegistration,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_registration_btn"),
+                        ) {
+                            Text("Modifier fiche")
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("sign_out_btn"),
+                        ) {
+                            Text("Déconnexion")
+                        }
+                    }
+                }
+            }
+        }
+
+        val connectivityCard: @Composable (Modifier) -> Unit = { cardMod ->
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = cardMod.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (uiState.isOffline) MaterialTheme.colorScheme.secondaryContainer
+                                    else SavoirExtras.semantic.successContainer
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isOffline) Icons.Rounded.WifiOff else Icons.Rounded.Wifi,
+                                contentDescription = null,
+                                tint = if (uiState.isOffline) MaterialTheme.colorScheme.onSecondaryContainer else SavoirExtras.semantic.success,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    !uiState.deviceIsOnline -> "Aucune connexion réseau"
+                                    uiState.forceOfflineMode -> "Mode hors-ligne forcé"
+                                    else -> "Connecté à Internet"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (uiState.isOffline) {
+                                    "Seuls vos cours téléchargés sont accessibles."
+                                } else {
+                                    "Vous pouvez télécharger de nouveaux cours."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mode hors-ligne manuel",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Économiser les données ou réviser en avion",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = uiState.forceOfflineMode,
+                            onCheckedChange = onSetForceOffline,
+                            modifier = Modifier.testTag("offline_mode_switch"),
+                        )
+                    }
+                }
+            }
+        }
+
+        val storageCard: @Composable (Modifier) -> Unit = { cardMod ->
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = cardMod.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Storage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Stockage local",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+                        Text(
+                            text = "${formatMb(uiState.totalDownloadedMb)} / ${formatMb(uiState.totalCatalogMb)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { storageFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(50)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+
+                    Text(
+                        text = "${uiState.downloadedCourses.size} sur ${uiState.courses.size} cours enregistrés avec leçons et quiz.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = onDownloadAll,
+                            enabled = !uiState.isOffline && uiState.downloadedCourses.size < uiState.courses.size,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("download_all_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Tout sauver")
+                        }
+                        OutlinedButton(
+                            onClick = { confirmClearDialog = true },
+                            enabled = uiState.downloadedCourses.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("clear_downloads_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Vider")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isWideTop) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    accountCard(Modifier.weight(1f))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        connectivityCard(Modifier)
+                        storageCard(Modifier)
+                    }
+                }
+            }
+        } else {
+            item { accountCard(Modifier) }
+            item { connectivityCard(Modifier) }
+            item { storageCard(Modifier) }
+        }
+
+        // Downloaded courses section
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Cours disponibles (${uiState.downloadedCourses.size})",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+
+        if (uiState.downloadedCourses.isEmpty()) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            text = "Votre bibliothèque hors-ligne est vide",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Téléchargez un cours depuis le catalogue pour l’étudier sans connexion.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedButton(onClick = onBrowseCatalog) {
+                            Text("Parcourir le catalogue")
+                        }
+                    }
+                }
+            }
+        } else {
+            val cols = if (isTwoColCourses) 2 else 1
+            val rows = uiState.downloadedCourses.chunked(cols)
+            items(rows, key = { row -> "dl_" + row.joinToString("_") { it.course.id } }) { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    rowItems.forEach { item ->
+                        OfflineCourseRow(
+                            item = item,
+                            onOpenCourse = { onOpenCourse(item.course.id) },
+                            onOpenQuiz = { onOpenQuiz(item.course.id) },
+                            onRemove = { onRemoveDownload(item.course.id) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(cols - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Quiz history section
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = "Historique des quiz",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+        }
+
+        if (uiState.quizAttempts.isEmpty()) {
+            item {
+                Text(
+                    text = "Vos résultats de quiz apparaîtront ici dès votre première tentative.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(uiState.quizAttempts.take(8), key = { it.id }) { attempt ->
+                QuizAttemptRow(attempt = attempt)
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun OfflineCourseRow(
+    item: CourseUiModel,
+    onOpenCourse: () -> Unit,
+    onOpenQuiz: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .clickable(onClick = onOpenCourse)
+            .testTag("offline_course_row_${item.course.id}"),
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CourseCoverImage(
+                coverKey = item.course.coverKey,
+                contentDescription = item.course.title,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(12.dp)),
+            )
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.course.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = SavoirExtras.semantic.success,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "${formatMb(item.course.sizeMb)} · ${item.completedLessons}/${item.totalLessons} leçons",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenQuiz) {
+                    Icon(
+                        imageVector = Icons.Rounded.Quiz,
+                        contentDescription = "Lancer le quiz",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(onClick = onRemove) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Retirer du hors-ligne",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuizAttemptRow(attempt: QuizAttemptEntity) {
+    val formatter = remember { SimpleDateFormat("d MMM · HH:mm", Locale.FRANCE) }
+    val dateLabel = remember(attempt.timestamp) { formatter.format(Date(attempt.timestamp)) }
+    val passed = attempt.percentage >= 60
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (passed) SavoirExtras.semantic.successContainer else MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = "${attempt.percentage}%",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (passed) SavoirExtras.semantic.onSuccessContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = attempt.courseTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${attempt.score}/${attempt.totalQuestions} bonnes · $dateLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                text = "+${attempt.xpEarned} XP",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}

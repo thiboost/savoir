@@ -1,0 +1,6 @@
+{
+  "name": "Savoir",
+  "description": "Étudiez des cours en ligne avec des quiz interactifs et un mode hors-ligne complet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

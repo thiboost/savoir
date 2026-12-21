@@ -1,0 +1,210 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil privé complet du participant inscrit avec niveaux Maths/Physique et spécialité Informatique (visible uniquement par le propriétaire et l'admin)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "fullName": { "type": "string" },
+        "age": { "type": "integer" },
+        "city": { "type": "string", "description": "Lieu / ville de résidence" },
+        "neighborhood": { "type": "string", "description": "Quartier" },
+        "employmentStatus": { "type": "string", "enum": ["employed", "not_working"] },
+        "profession": { "type": "string", "description": "Profession si la personne travaille" },
+        "maritalStatus": { "type": "string", "enum": ["Célibataire", "Marié(e)", "En couple", "Divorcé(e)", "Veuf / Veuve"] },
+        "role": { "type": "string", "enum": ["student", "teacher"] },
+        "itTrack": { "type": "string", "enum": ["Pentesting", "Programmation", "Hacking éthique", "Autres"] },
+        "mathLevel": { "type": "string", "enum": ["Débutant", "Intermédiaire", "Avancé"] },
+        "physicsLevel": { "type": "string", "enum": ["Débutant", "Intermédiaire", "Avancé"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "fullName", "age", "city", "neighborhood", "employmentStatus", "maritalStatus", "role", "createdAt", "updatedAt"]
+    },
+    "ScheduledActivity": {
+      "title": "ScheduledActivity",
+      "description": "Examen, devoir, TP, atelier, séance de révision ou conférence programmée par l'administrateur",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "activityType": { "type": "string", "enum": ["examen", "devoir", "tp", "atelier", "revision", "conference"] },
+        "subject": { "type": "string", "enum": ["Informatique", "Mathématiques", "Physique", "Général"] },
+        "subSection": { "type": "string" },
+        "targetLevel": { "type": "string", "enum": ["Tous niveaux", "Débutant", "Intermédiaire", "Avancé"] },
+        "format": { "type": "string", "enum": ["video", "audio_group", "online", "in_person"] },
+        "dateLabel": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "description": { "type": "string" },
+        "resourceUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["scheduled", "ongoing", "completed"] },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "activityType", "subject", "targetLevel", "format", "dateLabel", "durationMinutes", "description", "status", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Espace de classe Informatique, Mathématiques ou Physique identifié par code",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subject", "teacherUid", "teacherName", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message temps réel entre élèves et enseignant",
+      "type": "object",
+      "properties": {
+        "classroomId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["student", "teacher"] },
+        "text": { "type": "string" },
+        "attachmentType": { "type": "string", "enum": ["none", "course", "assignment", "session"] },
+        "attachmentTitle": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classroomId", "senderUid", "senderName", "senderRole", "text", "attachmentType", "teacherUid", "memberUids", "createdAt"]
+    },
+    "SharedCourse": {
+      "title": "SharedCourse",
+      "description": "Cours vidéo ou audio groupé envoyé dans la classe et enregistrable hors-ligne",
+      "type": "object",
+      "properties": {
+        "classroomId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string", "enum": ["student", "teacher"] },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "courseFormat": { "type": "string", "enum": ["video", "audio_group"] },
+        "summary": { "type": "string" },
+        "content": { "type": "string" },
+        "keyTakeaway": { "type": "string" },
+        "resourceUrl": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classroomId", "authorUid", "authorName", "authorRole", "title", "category", "courseFormat", "summary", "content", "keyTakeaway", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "LiveSession": {
+      "title": "LiveSession",
+      "description": "Session de cours en direct (vidéo ou audio groupée) avec présence et contrôles participants",
+      "type": "object",
+      "properties": {
+        "classroomId": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "hostName": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "sessionFormat": { "type": "string", "enum": ["video", "audio_group"] },
+        "status": { "type": "string", "enum": ["live", "scheduled", "ended"] },
+        "scheduleLabel": { "type": "string" },
+        "mediaUrl": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "handRaisedUids": { "type": "array" },
+        "mutedUids": { "type": "array" },
+        "cameraOnUids": { "type": "array" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classroomId", "hostUid", "hostName", "teacherUid", "title", "subject", "sessionFormat", "status", "scheduleLabel", "participantUids", "handRaisedUids", "mutedUids", "cameraOnUids", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Devoir publié dans une classe",
+      "type": "object",
+      "properties": {
+        "classroomId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "title": { "type": "string" },
+        "subject": { "type": "string" },
+        "instructions": { "type": "string" },
+        "dueDateLabel": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classroomId", "authorUid", "authorName", "teacherUid", "title", "subject", "instructions", "dueDateLabel", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AssignmentSubmission": {
+      "title": "AssignmentSubmission",
+      "description": "Rendu de devoir d'un élève avec correction et note de l'enseignant",
+      "type": "object",
+      "properties": {
+        "classroomId": { "type": "string" },
+        "assignmentId": { "type": "string" },
+        "assignmentTitle": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "studentName": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "answerText": { "type": "string" },
+        "linkUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["submitted", "graded"] },
+        "grade": { "type": "string" },
+        "teacherFeedback": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["classroomId", "assignmentId", "assignmentTitle", "studentUid", "studentName", "teacherUid", "answerText", "status", "memberUids", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Fiche d'inscription privée de chaque participant (visible par le propriétaire et l'administrateur)"
+    },
+    "/admins/{adminId}": {
+      "schema": { "type": "object" },
+      "description": "Liste en lecture seule des identifiants administrateurs supplémentaires"
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ScheduledActivity" },
+      "description": "Examens, devoirs, TP, ateliers, révisions et conférences programmés par l'administrateur"
+    },
+    "/classrooms/{classroomId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Salles de classe en direct identifiées par code"
+    },
+    "/classrooms/{classroomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Fil de discussion en direct de la classe"
+    },
+    "/classrooms/{classroomId}/shared_courses/{courseId}": {
+      "schema": { "$ref": "#/entities/SharedCourse" },
+      "description": "Cours vidéo ou audio groupé partagés"
+    },
+    "/classrooms/{classroomId}/live_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LiveSession" },
+      "description": "Sessions live vidéo et audio groupée"
+    },
+    "/classrooms/{classroomId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Devoirs publiés dans la classe"
+    },
+    "/classrooms/{classroomId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/AssignmentSubmission" },
+      "description": "Devoirs rendus par les élèves et corrigés par l'enseignant"
+    }
+  }
+}

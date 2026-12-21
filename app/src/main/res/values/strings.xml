@@ -1,0 +1,28 @@
+<resources>
+    <string name="app_name">Savoir</string>
+    <string name="nav_home">Accueil</string>
+    <string name="nav_courses">Cours</string>
+    <string name="nav_live">Live</string>
+    <string name="nav_agenda">Agenda</string>
+    <string name="nav_offline">Hors-ligne</string>
+    <string name="offline_mode_on">Mode hors-ligne actif</string>
+    <string name="online_mode_on">En ligne</string>
+    <string name="no_connection_detected">Aucune connexion réseau détectée</string>
+    <string name="search_courses_hint">Rechercher un cours, un sujet…</string>
+    <string name="continue_learning">Reprendre l’étude</string>
+    <string name="start_quiz">Lancer le quiz</string>
+    <string name="retake_quiz">Refaire le quiz</string>
+    <string name="download_for_offline">Télécharger hors-ligne</string>
+    <string name="available_offline">Disponible hors-ligne</string>
+    <string name="remove_offline">Retirer du stockage hors-ligne</string>
+    <string name="mark_complete">Marquer comme terminée</string>
+    <string name="lesson_completed">Leçon terminée</string>
+    <string name="next_lesson">Leçon suivante</string>
+    <string name="cd_back">Retour</string>
+    <string name="cd_bookmark">Ajouter aux favoris</string>
+    <string name="cd_offline_badge">Disponible hors-ligne</string>
+    <string name="cd_course_cover">Illustration du cours</string>
+    <string name="cd_decrease_text">Réduire la taille du texte</string>
+    <string name="cd_increase_text">Agrandir la taille du texte</string>
+    <string name="cd_clear_search">Effacer la recherche</string>
+</resources>
