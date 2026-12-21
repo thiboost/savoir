@@ -3,6 +3,8 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.cloud.AssignmentDoc
+import com.example.data.cloud.AttendanceRecordDoc
+import com.example.data.cloud.AuditLogDoc
 import com.example.data.cloud.ChatMessageDoc
 import com.example.data.cloud.ClassroomDoc
 import com.example.data.cloud.ClassroomRepository
@@ -132,6 +134,25 @@ class ClassroomViewModel(
             initialValue = if (_isAdmin.value) CloudUiState.Loading else CloudUiState.Success(emptyList()),
         )
 
+    val auditLogsState: StateFlow<CloudUiState<List<AuditLogDoc>>> = _isAdmin
+        .flatMapLatest { admin ->
+            if (!admin) {
+                flowOf<CloudUiState<List<AuditLogDoc>>>(CloudUiState.Success(emptyList()))
+            } else {
+                repository.observeAuditLogs(currentUserId)
+                    .map<List<AuditLogDoc>, CloudUiState<List<AuditLogDoc>>> { CloudUiState.Success(it) }
+                    .catch { error ->
+                        val root = error.unwrapFirestoreOrRethrow()
+                        emit(CloudUiState.Error(friendlyFirestoreMessage(root)))
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = if (_isAdmin.value) CloudUiState.Loading else CloudUiState.Success(emptyList()),
+        )
+
     val activitiesState: StateFlow<CloudUiState<List<ScheduledActivityDoc>>> = repository.observeActivities(currentUserId)
         .map<List<ScheduledActivityDoc>, CloudUiState<List<ScheduledActivityDoc>>> { CloudUiState.Success(it) }
         .catch { error ->
@@ -227,6 +248,7 @@ class ClassroomViewModel(
         itTrack: String,
         mathLevel: String,
         physicsLevel: String,
+        privacyConsentAccepted: Boolean = true,
         onSuccess: () -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -244,6 +266,7 @@ class ClassroomViewModel(
                 itTrack = itTrack,
                 mathLevel = mathLevel,
                 physicsLevel = physicsLevel,
+                privacyConsentAccepted = privacyConsentAccepted,
             ).onSuccess {
                 val label = if (role == UserProfile.ROLE_TEACHER) "Enseignant" else "Élève"
                 _events.tryEmit("Inscription enregistrée ($label)")
@@ -257,6 +280,39 @@ class ClassroomViewModel(
         }
     }
 
+    fun setUserSuspended(target: UserProfile, suspended: Boolean, actorName: String) {
+        val uid = target.userId.ifBlank { target.id }
+        viewModelScope.launch {
+            repository.setUserSuspended(uid, target.effectiveName.ifBlank { uid }, suspended, actorName)
+                .onSuccess {
+                    _events.tryEmit(if (suspended) "Compte suspendu" else "Compte réactivé")
+                }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun setUserVerified(target: UserProfile, verified: Boolean, actorName: String) {
+        val uid = target.userId.ifBlank { target.id }
+        viewModelScope.launch {
+            repository.setUserVerified(uid, target.effectiveName.ifBlank { uid }, verified, actorName)
+                .onSuccess {
+                    _events.tryEmit(if (verified) "Profil vérifié" else "Badge vérifié retiré")
+                }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun deleteUserProfileAdmin(target: UserProfile, actorName: String) {
+        val uid = target.userId.ifBlank { target.id }
+        viewModelScope.launch {
+            repository.deleteUserProfileAdmin(uid, target.effectiveName.ifBlank { uid }, actorName)
+                .onSuccess { _events.tryEmit("Fiche participant supprimée") }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    suspend fun deleteOwnProfileSuspend(): Result<Unit> = repository.deleteOwnProfile(currentUserId)
+
     fun createActivity(
         title: String,
         activityType: String,
@@ -265,6 +321,7 @@ class ClassroomViewModel(
         targetLevel: String,
         format: String,
         dateLabel: String,
+        scheduledAtMillis: Long?,
         durationMinutes: Int,
         description: String,
         resourceUrl: String?,
@@ -281,6 +338,7 @@ class ClassroomViewModel(
                 targetLevel = targetLevel,
                 format = format,
                 dateLabel = dateLabel,
+                scheduledAtMillis = scheduledAtMillis,
                 durationMinutes = durationMinutes,
                 description = description,
                 resourceUrl = resourceUrl,
@@ -360,6 +418,38 @@ class ClassroomViewModel(
         }
     }
 
+    suspend fun sendQueuedChatMessage(classroomId: String, senderName: String, senderRole: String, text: String): Result<Unit> {
+        val room = (classroomsState.value as? CloudUiState.Success)?.data?.firstOrNull { it.id == classroomId }
+            ?: return Result.failure(IllegalStateException("Classe introuvable pour synchroniser le message."))
+        return repository.sendMessage(room, senderName, senderRole, text)
+    }
+
+    suspend fun uploadSyncedQuizResult(
+        resultId: String,
+        courseId: String,
+        courseTitle: String,
+        score: Int,
+        totalQuestions: Int,
+        xpEarned: Int,
+        isExamMode: Boolean,
+    ): Result<Unit> = repository.uploadQuizResult(
+        resultDocId = resultId,
+        courseId = courseId,
+        courseTitle = courseTitle,
+        score = score,
+        totalQuestions = totalQuestions,
+        xpEarned = xpEarned,
+        isExamMode = isExamMode,
+    )
+
+    fun deleteMessage(classroomId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessage(classroomId, messageId)
+                .onSuccess { _events.tryEmit("Message supprimé") }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
     fun publishSharedCourse(
         classroom: ClassroomDoc,
         authorName: String,
@@ -371,6 +461,8 @@ class ClassroomViewModel(
         content: String,
         keyTakeaway: String,
         resourceUrl: String,
+        attachmentName: String? = null,
+        attachmentMime: String? = null,
         onSuccess: () -> Unit,
     ) {
         viewModelScope.launch {
@@ -386,6 +478,8 @@ class ClassroomViewModel(
                 content = content,
                 keyTakeaway = keyTakeaway,
                 resourceUrl = resourceUrl.ifBlank { null },
+                attachmentName = attachmentName,
+                attachmentMime = attachmentMime,
             ).onSuccess {
                 _events.tryEmit("Cours envoyé à la classe !")
                 onSuccess()
@@ -432,12 +526,24 @@ class ClassroomViewModel(
         }
     }
 
-    fun toggleJoinSession(classroomId: String, session: LiveSessionDoc) {
+    fun toggleJoinSession(classroomId: String, session: LiveSessionDoc, participantName: String = defaultDisplayName) {
         viewModelScope.launch {
-            repository.toggleJoinLiveSession(classroomId, session)
+            repository.toggleJoinLiveSession(classroomId, session, participantName)
                 .onSuccess { joined ->
-                    _events.tryEmit(if (joined) "Vous avez rejoint la session" else "Vous avez quitté la session")
+                    _events.tryEmit(if (joined) "Présence enregistrée · Session rejointe" else "Vous avez quitté la session")
                 }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun loadSessionAttendance(
+        classroomId: String,
+        sessionId: String,
+        onLoaded: (List<AttendanceRecordDoc>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            repository.fetchSessionAttendance(classroomId, sessionId)
+                .onSuccess(onLoaded)
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
         }
     }
@@ -518,6 +624,8 @@ class ClassroomViewModel(
         studentName: String,
         answerText: String,
         linkUrl: String,
+        attachmentName: String? = null,
+        attachmentMime: String? = null,
         existingSubmissionId: String?,
         onSuccess: () -> Unit,
     ) {
@@ -529,6 +637,8 @@ class ClassroomViewModel(
                 studentName = studentName.ifBlank { defaultDisplayName },
                 answerText = answerText,
                 linkUrl = linkUrl.ifBlank { null },
+                attachmentName = attachmentName,
+                attachmentMime = attachmentMime,
                 existingSubmissionId = existingSubmissionId,
             ).onSuccess {
                 _events.tryEmit(

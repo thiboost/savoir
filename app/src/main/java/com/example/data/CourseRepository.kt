@@ -9,12 +9,22 @@ class CourseRepository(private val dao: CourseDao) {
     val allLessons: Flow<List<LessonEntity>> = dao.observeAllLessons()
     val allQuestions: Flow<List<QuizQuestionEntity>> = dao.observeAllQuestions()
     val quizAttempts: Flow<List<QuizAttemptEntity>> = dao.observeQuizAttempts()
+    val allNotes: Flow<List<LessonNoteEntity>> = dao.observeAllNotes()
+    val pendingSyncItems: Flow<List<PendingSyncEntity>> = dao.observePendingSync()
 
     val forceOfflineMode: Flow<Boolean> = dao.observeSetting(KEY_FORCE_OFFLINE)
         .map { it == "true" }
 
     val readerFontScale: Flow<Float> = dao.observeSetting(KEY_READER_FONT_SCALE)
         .map { it?.toFloatOrNull()?.coerceIn(0.85f, 1.35f) ?: 1.0f }
+
+    val themeMode: Flow<String> = dao.observeSetting(KEY_THEME_MODE)
+        .map { value ->
+            when (value) {
+                THEME_LIGHT, THEME_DARK, THEME_SYSTEM -> value
+                else -> THEME_SYSTEM
+            }
+        }
 
     fun observeCourse(courseId: String): Flow<CourseEntity?> = dao.observeCourse(courseId)
 
@@ -72,8 +82,11 @@ class CourseRepository(private val dao: CourseDao) {
         score: Int,
         totalQuestions: Int,
         durationSeconds: Int,
+        isExamMode: Boolean = false,
     ): Int {
-        val xp = (score * 20) + if (score == totalQuestions && totalQuestions > 0) 30 else 0
+        val xp = (score * 20) +
+            (if (score == totalQuestions && totalQuestions > 0) 30 else 0) +
+            (if (isExamMode && totalQuestions > 0 && score * 100 / totalQuestions >= 60) 50 else 0)
         dao.insertAttempt(
             QuizAttemptEntity(
                 courseId = courseId,
@@ -83,9 +96,75 @@ class CourseRepository(private val dao: CourseDao) {
                 durationSeconds = durationSeconds,
                 timestamp = System.currentTimeMillis(),
                 xpEarned = xp,
+                isExamMode = isExamMode,
             )
         )
         return xp
+    }
+
+    suspend fun setCourseMediaUrl(courseId: String, mediaUrl: String) {
+        dao.updateCourseMediaUrl(courseId, mediaUrl.trim())
+    }
+
+    suspend fun saveLessonNote(lessonId: String, courseId: String, content: String) {
+        val trimmed = content.trim()
+        if (trimmed.isEmpty()) {
+            dao.deleteNote(lessonId)
+        } else {
+            dao.upsertNote(
+                LessonNoteEntity(
+                    lessonId = lessonId,
+                    courseId = courseId,
+                    content = trimmed,
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    suspend fun enqueueChatMessage(classroomId: String, classroomTitle: String, text: String, senderName: String, senderRole: String) {
+        dao.insertPendingSync(
+            PendingSyncEntity(
+                type = PendingSyncEntity.TYPE_CHAT_MESSAGE,
+                targetId = classroomId,
+                title = classroomTitle,
+                payloadText = text.trim(),
+                extraA = senderName,
+                extraB = senderRole,
+            )
+        )
+    }
+
+    suspend fun enqueueQuizResult(
+        courseId: String,
+        courseTitle: String,
+        score: Int,
+        totalQuestions: Int,
+        xpEarned: Int,
+        isExamMode: Boolean,
+    ) {
+        dao.insertPendingSync(
+            PendingSyncEntity(
+                type = PendingSyncEntity.TYPE_QUIZ_RESULT,
+                targetId = courseId,
+                title = courseTitle,
+                payloadText = "Quiz $courseTitle",
+                intA = score,
+                intB = totalQuestions,
+                intC = xpEarned,
+                flag = isExamMode,
+            )
+        )
+    }
+
+    suspend fun getPendingSyncSnapshot(): List<PendingSyncEntity> = dao.getPendingSyncSnapshot()
+
+    suspend fun removePendingSync(id: Long) {
+        dao.deletePendingSync(id)
+    }
+
+    suspend fun markPendingSyncError(id: Long, error: String?) {
+        dao.updatePendingSyncError(id, error)
     }
 
     suspend fun setForceOfflineMode(enabled: Boolean) {
@@ -94,6 +173,21 @@ class CourseRepository(private val dao: CourseDao) {
 
     suspend fun setReaderFontScale(scale: Float) {
         dao.setSetting(AppSettingEntity(KEY_READER_FONT_SCALE, scale.coerceIn(0.85f, 1.35f).toString()))
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        val valid = if (mode in setOf(THEME_SYSTEM, THEME_LIGHT, THEME_DARK)) mode else THEME_SYSTEM
+        dao.setSetting(AppSettingEntity(KEY_THEME_MODE, valid))
+    }
+
+    suspend fun wipeAllUserLocalData() {
+        dao.clearAllNotes()
+        dao.clearAllPendingSync()
+        dao.clearAllQuizAttempts()
+        dao.clearAllDownloads()
+        dao.resetAllLessonCompletions()
+        dao.resetUserCourseFlags()
+        dao.setSetting(AppSettingEntity(KEY_FORCE_OFFLINE, "false"))
     }
 
     suspend fun importSharedCourseOffline(
@@ -171,5 +265,10 @@ class CourseRepository(private val dao: CourseDao) {
     companion object {
         private const val KEY_FORCE_OFFLINE = "force_offline_mode"
         private const val KEY_READER_FONT_SCALE = "reader_font_scale"
+        private const val KEY_THEME_MODE = "theme_mode"
+
+        const val THEME_SYSTEM = "system"
+        const val THEME_LIGHT = "light"
+        const val THEME_DARK = "dark"
     }
 }

@@ -79,6 +79,7 @@ class ClassroomRepository(
         itTrack: String,
         mathLevel: String,
         physicsLevel: String,
+        privacyConsentAccepted: Boolean = true,
     ): Result<Unit> {
         var docPath = "users/unauthenticated"
         return try {
@@ -124,6 +125,7 @@ class ClassroomRepository(
                     "itTrack" to validItTrack,
                     "mathLevel" to validMathLevel,
                     "physicsLevel" to validPhysicsLevel,
+                    "privacyConsentAccepted" to privacyConsentAccepted,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
                 if (validEmployment == UserProfile.EMPLOYMENT_EMPLOYED && cleanProfession != null) {
@@ -147,6 +149,7 @@ class ClassroomRepository(
                     "itTrack" to validItTrack,
                     "mathLevel" to validMathLevel,
                     "physicsLevel" to validPhysicsLevel,
+                    "privacyConsentAccepted" to privacyConsentAccepted,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
@@ -157,6 +160,57 @@ class ClassroomRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteOwnProfile(userId: String): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            requireUserId()
+            db.collection("users").document(userId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadQuizResult(
+        resultDocId: String,
+        courseId: String,
+        courseTitle: String,
+        score: Int,
+        totalQuestions: Int,
+        xpEarned: Int,
+        isExamMode: Boolean,
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            val safeTotal = totalQuestions.coerceAtLeast(1)
+            val percentage = ((score * 100f) / safeTotal).toInt().coerceIn(0, 100)
+            val payload = mapOf(
+                "userId" to uid,
+                "courseId" to courseId.take(120),
+                "courseTitle" to courseTitle.take(160),
+                "score" to score.coerceIn(0, 500),
+                "totalQuestions" to safeTotal.coerceAtMost(500),
+                "percentage" to percentage,
+                "xpEarned" to xpEarned.coerceIn(0, 5000),
+                "isExamMode" to isExamMode,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("users").document(uid)
+                .collection("quiz_results").document(resultDocId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "users/quiz_results")
             Result.failure(e)
         }
     }
@@ -180,6 +234,123 @@ class ClassroomRepository(
                 }
                 .catch { e -> throw handleStreamError(e, OperationType.LIST, path, adminUid) }
         )
+    }
+
+    fun observeAuditLogs(adminUid: String): Flow<List<AuditLogDoc>> = flow {
+        val path = "audit_logs"
+        emitAll(
+            db.collection("audit_logs")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(AuditLogDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .take(60)
+                }
+                .catch { e -> throw handleStreamError(e, OperationType.LIST, path, adminUid) }
+        )
+    }
+
+    private suspend fun writeAuditLog(actorName: String, action: String, targetLabel: String, details: String) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            val payload = mapOf(
+                "actorUid" to uid,
+                "actorName" to actorName.trim().take(100).ifEmpty { "Admin" },
+                "action" to action.trim().take(80),
+                "targetLabel" to targetLabel.trim().take(180),
+                "details" to details.trim().take(500),
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("audit_logs").document().set(payload).await()
+        }
+    }
+
+    suspend fun setUserSuspended(
+        targetUserId: String,
+        targetName: String,
+        suspended: Boolean,
+        actorName: String,
+    ): Result<Unit> {
+        val docPath = "users/$targetUserId"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUserId)
+                .update(
+                    mapOf(
+                        "isSuspended" to suspended,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            writeAuditLog(
+                actorName = actorName,
+                action = if (suspended) "Suspension de compte" else "Réactivation de compte",
+                targetLabel = targetName,
+                details = if (suspended) "Accès temporairement suspendu par l’administrateur." else "Accès rétabli.",
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserVerified(
+        targetUserId: String,
+        targetName: String,
+        verified: Boolean,
+        actorName: String,
+    ): Result<Unit> {
+        val docPath = "users/$targetUserId"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUserId)
+                .update(
+                    mapOf(
+                        "isVerifiedMember" to verified,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            writeAuditLog(
+                actorName = actorName,
+                action = if (verified) "Validation de profil" else "Retrait de validation",
+                targetLabel = targetName,
+                details = if (verified) "Membre vérifié par l’administrateur." else "Badge vérifié retiré.",
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserProfileAdmin(
+        targetUserId: String,
+        targetName: String,
+        actorName: String,
+    ): Result<Unit> {
+        val docPath = "users/$targetUserId"
+        return try {
+            requireUserId()
+            db.collection("users").document(targetUserId).delete().await()
+            writeAuditLog(
+                actorName = actorName,
+                action = "Suppression de profil",
+                targetLabel = targetName,
+                details = "Fiche d’inscription supprimée par l’administrateur.",
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
     }
 
     fun observeActivities(userId: String): Flow<List<ScheduledActivityDoc>> = flow {
@@ -211,6 +382,7 @@ class ClassroomRepository(
         targetLevel: String,
         format: String,
         dateLabel: String,
+        scheduledAtMillis: Long?,
         durationMinutes: Int,
         description: String,
         resourceUrl: String?,
@@ -255,6 +427,7 @@ class ClassroomRepository(
                 "targetLevel" to validTargetLevel,
                 "format" to validFormat,
                 "dateLabel" to cleanDate,
+                "scheduledAtMillis" to scheduledAtMillis?.takeIf { it >= 0L },
                 "durationMinutes" to cleanDuration,
                 "description" to cleanDesc,
                 "resourceUrl" to cleanUrl,
@@ -266,6 +439,12 @@ class ClassroomRepository(
             ).filterValues { it != null }
 
             db.collection("activities").document().set(payload).await()
+            writeAuditLog(
+                actorName = cleanAuthor,
+                action = "Activité programmée",
+                targetLabel = cleanTitle,
+                details = "${ScheduledActivityDoc.typeLabel(validType)} · $validSubject · $cleanDate",
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -579,6 +758,23 @@ class ClassroomRepository(
         }
     }
 
+    suspend fun deleteMessage(classroomId: String, messageId: String): Result<Unit> {
+        val docPath = "classrooms/$classroomId/messages/$messageId"
+        return try {
+            requireUserId()
+            db.collection("classrooms").document(classroomId)
+                .collection("messages").document(messageId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- Shared Courses (Vidéo / Audio groupé) ---
     fun observeSharedCourses(classroomId: String, userId: String): Flow<List<SharedCourseDoc>> = flow {
         val path = "classrooms/$classroomId/shared_courses"
@@ -605,6 +801,8 @@ class ClassroomRepository(
         content: String,
         keyTakeaway: String,
         resourceUrl: String?,
+        attachmentName: String? = null,
+        attachmentMime: String? = null,
     ): Result<Unit> {
         val path = "classrooms/${classroom.id}/shared_courses"
         return try {
@@ -620,6 +818,8 @@ class ClassroomRepository(
             val cleanContent = content.trim()
             val cleanTakeaway = keyTakeaway.trim().ifEmpty { "À réviser pour le prochain quiz." }
             val cleanUrl = resourceUrl?.trim()?.take(500)?.takeIf { it.isNotEmpty() }
+            val cleanAttachmentName = attachmentName?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+            val cleanAttachmentMime = attachmentMime?.trim()?.take(100)?.takeIf { it.isNotEmpty() }
 
             require(cleanTitle.length in 2..120) { "Le titre du cours doit contenir entre 2 et 120 caractères." }
             require(cleanCategory.length in 2..60) { "La catégorie doit contenir entre 2 et 60 caractères." }
@@ -639,6 +839,8 @@ class ClassroomRepository(
                 "content" to cleanContent,
                 "keyTakeaway" to cleanTakeaway.take(600),
                 "resourceUrl" to cleanUrl,
+                "attachmentName" to cleanAttachmentName,
+                "attachmentMime" to cleanAttachmentMime,
                 "teacherUid" to classroom.teacherUid,
                 "memberUids" to members,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -721,6 +923,11 @@ class ClassroomRepository(
             require(cleanTitle.length in 2..120) { "Le titre de la session doit contenir entre 2 et 120 caractères." }
             require(cleanSubject.length in 2..60) { "La matière doit contenir entre 2 et 60 caractères." }
 
+            val sessionRef = db.collection("classrooms").document(classroom.id)
+                .collection("live_sessions").document()
+            val autoJitsiRoom = "https://meet.jit.si/Savoir-${classroom.id}-${sessionRef.id.take(8)}"
+            val finalUrl = cleanUrl ?: autoJitsiRoom
+
             val members = (classroom.memberUids + uid + classroom.teacherUid).distinct().take(50)
             val payload = mapOf(
                 "classroomId" to classroom.id,
@@ -732,7 +939,7 @@ class ClassroomRepository(
                 "sessionFormat" to validFormat,
                 "status" to status,
                 "scheduleLabel" to cleanSchedule.take(60),
-                "mediaUrl" to cleanUrl,
+                "mediaUrl" to finalUrl,
                 "participantUids" to if (startImmediately) listOf(uid) else emptyList(),
                 "handRaisedUids" to emptyList<String>(),
                 "mutedUids" to emptyList<String>(),
@@ -740,12 +947,9 @@ class ClassroomRepository(
                 "memberUids" to members,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
-            ).filterValues { it != null }
+            )
 
-            db.collection("classrooms").document(classroom.id)
-                .collection("live_sessions").document()
-                .set(payload)
-                .await()
+            sessionRef.set(payload).await()
 
             val fmtLabel = if (validFormat == LiveSessionDoc.FORMAT_AUDIO_GROUP) "Audio groupé" else "Vidéo"
             val stateLabel = if (startImmediately) "démarrée" else "programmée ($cleanSchedule)"
@@ -769,6 +973,7 @@ class ClassroomRepository(
     suspend fun toggleJoinLiveSession(
         classroomId: String,
         session: LiveSessionDoc,
+        participantName: String = "Participant",
     ): Result<Boolean> {
         val docPath = "classrooms/$classroomId/live_sessions/${session.id}"
         return try {
@@ -791,11 +996,60 @@ class ClassroomRepository(
                 )
             }
             docRef.update(updates).await()
+
+            // Automatic attendance logging
+            runCatching {
+                val attRef = docRef.collection("attendance").document(uid)
+                val existing = attRef.get().await()
+                if (existing.exists()) {
+                    attRef.update(
+                        mapOf(
+                            "status" to if (joining) AttendanceRecordDoc.STATUS_PRESENT else AttendanceRecordDoc.STATUS_LEFT,
+                            "studentName" to participantName.trim().take(100).ifEmpty { "Participant" },
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                } else if (joining) {
+                    attRef.set(
+                        mapOf(
+                            "classroomId" to classroomId,
+                            "sessionId" to session.id,
+                            "studentUid" to uid,
+                            "studentName" to participantName.trim().take(100).ifEmpty { "Participant" },
+                            "teacherUid" to session.teacherUid,
+                            "status" to AttendanceRecordDoc.STATUS_PRESENT,
+                            "joinedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+                }
+            }
+
             Result.success(joining)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchSessionAttendance(classroomId: String, sessionId: String): Result<List<AttendanceRecordDoc>> {
+        val path = "classrooms/$classroomId/live_sessions/$sessionId/attendance"
+        return try {
+            requireUserId()
+            val snap = db.collection("classrooms").document(classroomId)
+                .collection("live_sessions").document(sessionId)
+                .collection("attendance")
+                .get()
+                .await()
+            val list = snap.toObjects(AttendanceRecordDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.joinedAt ?: Timestamp(0, 0) }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
             Result.failure(e)
         }
     }
@@ -950,6 +1204,8 @@ class ClassroomRepository(
         studentName: String,
         answerText: String,
         linkUrl: String?,
+        attachmentName: String? = null,
+        attachmentMime: String? = null,
         existingSubmissionId: String? = null,
     ): Result<Unit> {
         val basePath = "classrooms/${classroom.id}/submissions"
@@ -957,6 +1213,8 @@ class ClassroomRepository(
             val uid = requireUserId()
             val cleanAnswer = answerText.trim()
             val cleanLink = linkUrl?.trim()?.take(500)?.takeIf { it.isNotEmpty() }
+            val cleanAttName = attachmentName?.trim()?.take(160)?.takeIf { it.isNotEmpty() }
+            val cleanAttMime = attachmentMime?.trim()?.take(100)?.takeIf { it.isNotEmpty() }
             require(cleanAnswer.length in 2..8000) { "Votre réponse doit contenir entre 2 et 8000 caractères." }
 
             val colRef = db.collection("classrooms").document(classroom.id).collection("submissions")
@@ -964,6 +1222,8 @@ class ClassroomRepository(
                 val updates = mapOf(
                     "answerText" to cleanAnswer,
                     "linkUrl" to cleanLink,
+                    "attachmentName" to cleanAttName,
+                    "attachmentMime" to cleanAttMime,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
                 colRef.document(existingSubmissionId).update(updates).await()
@@ -978,6 +1238,8 @@ class ClassroomRepository(
                     "teacherUid" to classroom.teacherUid,
                     "answerText" to cleanAnswer,
                     "linkUrl" to cleanLink,
+                    "attachmentName" to cleanAttName,
+                    "attachmentMime" to cleanAttMime,
                     "status" to SubmissionDoc.STATUS_SUBMITTED,
                     "memberUids" to members,
                     "createdAt" to FieldValue.serverTimestamp(),

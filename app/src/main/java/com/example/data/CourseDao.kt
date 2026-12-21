@@ -65,4 +65,49 @@ interface CourseDao {
 
     @Query("UPDATE lessons SET isCompleted = :completed WHERE id = :lessonId")
     suspend fun updateLessonCompletion(lessonId: String, completed: Boolean)
+
+    @Query("UPDATE courses SET mediaUrl = :mediaUrl WHERE id = :courseId")
+    suspend fun updateCourseMediaUrl(courseId: String, mediaUrl: String)
+
+    // Personal lesson notes
+    @Query("SELECT * FROM lesson_notes ORDER BY updatedAt DESC")
+    fun observeAllNotes(): Flow<List<LessonNoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNote(note: LessonNoteEntity)
+
+    @Query("DELETE FROM lesson_notes WHERE lessonId = :lessonId")
+    suspend fun deleteNote(lessonId: String)
+
+    // Offline sync queue
+    @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC")
+    fun observePendingSync(): Flow<List<PendingSyncEntity>>
+
+    @Query("SELECT * FROM pending_sync ORDER BY createdAt ASC")
+    suspend fun getPendingSyncSnapshot(): List<PendingSyncEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPendingSync(item: PendingSyncEntity)
+
+    @Query("DELETE FROM pending_sync WHERE id = :id")
+    suspend fun deletePendingSync(id: Long)
+
+    @Query("UPDATE pending_sync SET lastError = :error WHERE id = :id")
+    suspend fun updatePendingSyncError(id: Long, error: String?)
+
+    // Clear user data on account deletion
+    @Query("DELETE FROM lesson_notes")
+    suspend fun clearAllNotes()
+
+    @Query("DELETE FROM pending_sync")
+    suspend fun clearAllPendingSync()
+
+    @Query("DELETE FROM quiz_attempts")
+    suspend fun clearAllQuizAttempts()
+
+    @Query("UPDATE lessons SET isCompleted = 0")
+    suspend fun resetAllLessonCompletions()
+
+    @Query("UPDATE courses SET isBookmarked = 0, lastOpenedAt = NULL")
+    suspend fun resetUserCourseFlags()
 }

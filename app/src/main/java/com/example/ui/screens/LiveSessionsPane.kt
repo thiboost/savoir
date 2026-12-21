@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PanTool
@@ -68,6 +69,7 @@ fun LiveSessionsPane(
     onToggleCamera: (LiveSessionDoc) -> Unit,
     onStartSession: (LiveSessionDoc) -> Unit,
     onEndSession: (LiveSessionDoc) -> Unit,
+    onOpenAttendance: (LiveSessionDoc) -> Unit = {},
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -395,9 +397,10 @@ fun LiveSessionsPane(
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                     ) {
+                                        val isJitsi = session.mediaUrl.contains("meet.jit.si", ignoreCase = true)
                                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Salle")
+                                        Text(if (isJitsi) "Visio (Jitsi)" else "Salle")
                                     }
                                 }
 
@@ -415,6 +418,19 @@ fun LiveSessionsPane(
                                     }
                                 }
                             }
+                            if (isHostOrTeacher) {
+                                OutlinedButton(
+                                    onClick = { onOpenAttendance(session) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("session_attendance_btn_${session.id}"),
+                                ) {
+                                    Icon(Icons.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Feuille de présence")
+                                }
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -428,6 +444,17 @@ fun LiveSessionsPane(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                            if (isHostOrTeacher) {
+                                OutlinedButton(
+                                    onClick = { onOpenAttendance(session) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Rounded.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Voir la feuille de présence")
+                                }
                             }
                         }
                     }

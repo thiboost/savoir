@@ -367,3 +367,378 @@ test("Admin can view all user profiles and schedule activities; non-admins canno
     studentDb.collection("admins").doc(STUDENT_A_UID).set({ role: "admin" })
   );
 });
+
+test("User moderation flags are admin-only and owner cannot self-elevate or un-suspend", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const studentDb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const now = pastDate(3000);
+
+  // Student cannot set isSuspended or isVerifiedMember during create
+  await assertFails(
+    studentDb.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      displayName: "Amina Diallo",
+      fullName: "Amina Diallo",
+      age: 20,
+      city: "Conakry",
+      neighborhood: "Kaloum",
+      employmentStatus: "not_working",
+      maritalStatus: "Célibataire",
+      role: "student",
+      privacyConsentAccepted: true,
+      isVerifiedMember: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid create with privacyConsentAccepted succeeds
+  await assertSucceeds(
+    studentDb.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      displayName: "Amina Diallo",
+      fullName: "Amina Diallo",
+      age: 20,
+      city: "Conakry",
+      neighborhood: "Kaloum",
+      employmentStatus: "not_working",
+      maritalStatus: "Célibataire",
+      role: "student",
+      privacyConsentAccepted: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner cannot self-set isVerifiedMember on update
+  await assertFails(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      isVerifiedMember: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Admin can verify and suspend user
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).update({
+      isVerifiedMember: true,
+      isSuspended: true,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Owner cannot un-suspend themselves
+  await assertFails(
+    studentDb.collection("users").doc(STUDENT_A_UID).update({
+      isSuspended: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Admin can delete user profile
+  await assertSucceeds(adminDb.collection("users").doc(STUDENT_A_UID).delete());
+});
+
+test("Audit logs are admin-only and strictly immutable", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const studentDb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const now = pastDate(2000);
+
+  // Non-admin cannot create or read audit logs
+  await assertFails(
+    studentDb.collection("audit_logs").doc("log_1").set({
+      actorUid: STUDENT_A_UID,
+      actorName: "Élève",
+      action: "user_suspended",
+      targetLabel: "Autre",
+      details: "Test interdit",
+      createdAt: now,
+    })
+  );
+
+  // Admin can create and read audit logs
+  await assertSucceeds(
+    adminDb.collection("audit_logs").doc("log_1").set({
+      actorUid: "admin_001",
+      actorName: "Admin",
+      action: "user_suspended",
+      targetLabel: "Amina Diallo",
+      details: "Suspension temporaire",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(adminDb.collection("audit_logs").get());
+  await assertFails(studentDb.collection("audit_logs").get());
+
+  // Audit logs cannot be modified or deleted even by admin
+  await assertFails(
+    adminDb.collection("audit_logs").doc("log_1").update({
+      details: "Altéré",
+    })
+  );
+  await assertFails(adminDb.collection("audit_logs").doc("log_1").delete());
+});
+
+test("Attendance records allow owner check-in, teacher/admin read, and block outsiders", async () => {
+  await seedClassroomWithStudentA();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const studentADb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(3000);
+
+  await assertSucceeds(
+    teacherDb.collection("classrooms").doc(CLASS_CODE).collection("live_sessions").doc("sess_att").set({
+      classroomId: CLASS_CODE,
+      hostUid: TEACHER_UID,
+      hostName: "Prof. Moreau",
+      teacherUid: TEACHER_UID,
+      title: "Séance Algèbre",
+      subject: "Mathématiques",
+      sessionFormat: "video",
+      status: "live",
+      scheduleLabel: "En direct",
+      mediaUrl: "https://meet.jit.si/Savoir-PHYS2026-sessatt",
+      participantUids: [TEACHER_UID],
+      handRaisedUids: [],
+      mutedUids: [],
+      cameraOnUids: [],
+      memberUids: [TEACHER_UID, STUDENT_A_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  const attRef = studentADb
+    .collection("classrooms")
+    .doc(CLASS_CODE)
+    .collection("live_sessions")
+    .doc("sess_att")
+    .collection("attendance")
+    .doc(STUDENT_A_UID);
+
+  // Student A records own attendance
+  await assertSucceeds(
+    attRef.set({
+      classroomId: CLASS_CODE,
+      sessionId: "sess_att",
+      studentUid: STUDENT_A_UID,
+      studentName: "Camille Dupont",
+      teacherUid: TEACHER_UID,
+      status: "present",
+      joinedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A updates status to left
+  await assertSucceeds(
+    attRef.update({
+      status: "left",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner, teacher, and admin can read; outsider cannot
+  await assertSucceeds(attRef.get());
+  await assertSucceeds(
+    teacherDb
+      .collection("classrooms")
+      .doc(CLASS_CODE)
+      .collection("live_sessions")
+      .doc("sess_att")
+      .collection("attendance")
+      .doc(STUDENT_A_UID)
+      .get()
+  );
+  await assertSucceeds(
+    adminDb
+      .collection("classrooms")
+      .doc(CLASS_CODE)
+      .collection("live_sessions")
+      .doc("sess_att")
+      .collection("attendance")
+      .get()
+  );
+  await assertFails(
+    outsiderDb
+      .collection("classrooms")
+      .doc(CLASS_CODE)
+      .collection("live_sessions")
+      .doc("sess_att")
+      .collection("attendance")
+      .doc(STUDENT_A_UID)
+      .get()
+  );
+});
+
+test("Quiz results are owner create/read/delete, admin read/delete, and immutable", async () => {
+  const studentADb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const studentBDb = testEnv.authenticatedContext(STUDENT_B_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(2000);
+
+  const resRef = studentADb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("quiz_results")
+    .doc("qr_1");
+
+  await assertSucceeds(
+    resRef.set({
+      userId: STUDENT_A_UID,
+      courseId: "info_pentest",
+      courseTitle: "Introduction au Pentesting",
+      score: 4,
+      totalQuestions: 5,
+      percentage: 80,
+      xpEarned: 130,
+      isExamMode: true,
+      createdAt: now,
+    })
+  );
+
+  await assertSucceeds(resRef.get());
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).collection("quiz_results").get()
+  );
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("quiz_results").doc("qr_1").get()
+  );
+  await assertFails(resRef.update({ score: 5 }));
+  await assertSucceeds(resRef.delete());
+});
+
+test("Admin can moderate chat messages while non-admin non-sender non-teacher cannot", async () => {
+  await seedClassroomWithStudentA();
+  const studentADb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const studentBDb = testEnv.authenticatedContext(STUDENT_B_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    studentADb.collection("classrooms").doc(CLASS_CODE).collection("messages").doc("msg_1").set({
+      classroomId: CLASS_CODE,
+      senderUid: STUDENT_A_UID,
+      senderName: "Camille",
+      senderRole: "student",
+      text: "Message à modérer",
+      attachmentType: "none",
+      teacherUid: TEACHER_UID,
+      memberUids: [TEACHER_UID, STUDENT_A_UID],
+      createdAt: now,
+    })
+  );
+
+  // Student B cannot delete Student A's message
+  await assertFails(
+    studentBDb.collection("classrooms").doc(CLASS_CODE).collection("messages").doc("msg_1").delete()
+  );
+
+  // Admin can delete any message
+  await assertSucceeds(
+    adminDb.collection("classrooms").doc(CLASS_CODE).collection("messages").doc("msg_1").delete()
+  );
+});
+
+test("Activities accept scheduledAtMillis and shared courses/submissions accept attachment metadata", async () => {
+  await seedClassroomWithStudentA();
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const studentADb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    adminDb.collection("activities").doc("act_sched").set({
+      title: "Examen Maths Avancées",
+      activityType: "examen",
+      subject: "Mathématiques",
+      subSection: "Analyse",
+      targetLevel: "Avancé",
+      format: "video",
+      dateLabel: "15 janv. 2027 · 09h00",
+      scheduledAtMillis: Date.now() + 86400000,
+      durationMinutes: 120,
+      description: "Épreuve sur les séries et intégrales généralisées.",
+      status: "scheduled",
+      createdByUid: "admin_001",
+      createdByName: "Admin",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    teacherDb.collection("classrooms").doc(CLASS_CODE).collection("shared_courses").doc("c_att").set({
+      classroomId: CLASS_CODE,
+      authorUid: TEACHER_UID,
+      authorName: "Prof. Moreau",
+      authorRole: "teacher",
+      title: "Support Optique PDF",
+      category: "Physique",
+      courseFormat: "video",
+      summary: "Cours avec pièce jointe PDF.",
+      content: "Étude des lentilles minces et de la diffraction lumineuse.",
+      keyTakeaway: "1/OA' - 1/OA = 1/f'.",
+      attachmentName: "optique_chap1.pdf",
+      attachmentMime: "application/pdf",
+      teacherUid: TEACHER_UID,
+      memberUids: [TEACHER_UID, STUDENT_A_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    teacherDb.collection("classrooms").doc(CLASS_CODE).collection("assignments").doc("asg_1").set({
+      classroomId: CLASS_CODE,
+      authorUid: TEACHER_UID,
+      authorName: "Prof. Moreau",
+      teacherUid: TEACHER_UID,
+      title: "DM Optique",
+      subject: "Physique",
+      instructions: "Résoudre les exercices 1 à 4 et joindre votre copie.",
+      dueDateLabel: "Vendredi",
+      memberUids: [TEACHER_UID, STUDENT_A_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    studentADb.collection("classrooms").doc(CLASS_CODE).collection("submissions").doc("sub_1").set({
+      classroomId: CLASS_CODE,
+      assignmentId: "asg_1",
+      assignmentTitle: "DM Optique",
+      studentUid: STUDENT_A_UID,
+      studentName: "Camille Dupont",
+      teacherUid: TEACHER_UID,
+      answerText: "Voici ma copie complète en pièce jointe.",
+      attachmentName: "copie_camille.pdf",
+      attachmentMime: "application/pdf",
+      status: "submitted",
+      memberUids: [TEACHER_UID, STUDENT_A_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+

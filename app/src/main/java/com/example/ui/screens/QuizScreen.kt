@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -44,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -51,6 +54,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +73,8 @@ import com.example.ui.theme.SavoirExtras
 fun QuizScreen(
     course: CourseEntity,
     questions: List<QuizQuestionEntity>,
+    isExamMode: Boolean = false,
+    alreadyPassedExam: Boolean = false,
     onBack: () -> Unit,
     onQuizCompleted: (score: Int, total: Int, durationSeconds: Int, onXpAwarded: (Int) -> Unit) -> Unit,
     modifier: Modifier = Modifier,
@@ -100,6 +106,33 @@ fun QuizScreen(
     var elapsedSeconds by remember { mutableIntStateOf(0) }
     val userAnswers = remember { mutableStateMapOf<Int, Int>() }
 
+    val totalExamSeconds = remember(questions.size) { (questions.size * 60).coerceAtLeast(60) }
+    var remainingSeconds by remember { mutableIntStateOf(totalExamSeconds) }
+    var timedOut by remember { mutableStateOf(false) }
+
+    fun finishExam() {
+        if (showSummary) return
+        elapsedSeconds = ((System.currentTimeMillis() - startTimeMs) / 1000L).toInt().coerceAtLeast(1)
+        val computedScore = questions.indices.count { idx -> userAnswers[idx] == questions[idx].correctIndex }
+        score = computedScore
+        onQuizCompleted(computedScore, questions.size, elapsedSeconds) { awarded ->
+            xpEarned = awarded
+        }
+        showSummary = true
+    }
+
+    LaunchedEffect(isExamMode, showSummary) {
+        if (!isExamMode || showSummary) return@LaunchedEffect
+        while (remainingSeconds > 0 && !showSummary) {
+            delay(1000L)
+            remainingSeconds -= 1
+        }
+        if (remainingSeconds <= 0 && !showSummary) {
+            timedOut = true
+            finishExam()
+        }
+    }
+
     fun restartQuiz() {
         currentIndex = 0
         selectedOption = null
@@ -110,6 +143,8 @@ fun QuizScreen(
         xpEarned = 0
         startTimeMs = System.currentTimeMillis()
         elapsedSeconds = 0
+        remainingSeconds = totalExamSeconds
+        timedOut = false
         userAnswers.clear()
     }
 
@@ -121,6 +156,9 @@ fun QuizScreen(
             score = score,
             xpEarned = xpEarned,
             elapsedSeconds = elapsedSeconds,
+            isExamMode = isExamMode,
+            timedOut = timedOut,
+            retakeLocked = isExamMode && (alreadyPassedExam || score * 100 / questions.size.coerceAtLeast(1) >= 60),
             onRetake = ::restartQuiz,
             onBack = onBack,
             modifier = modifier,
@@ -163,35 +201,73 @@ fun QuizScreen(
                         )
                     }
 
-                    Text(
-                        text = "Question ${currentIndex + 1} sur ${questions.size}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (currentStreak >= 2) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.padding(end = 10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bolt,
-                                contentDescription = "Série",
-                                tint = if (currentStreak >= 2) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (isExamMode) {
                             Text(
-                                text = "$currentStreak",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "MODE EXAMEN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
                             )
+                        }
+                        Text(
+                            text = "Question ${currentIndex + 1} sur ${questions.size}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+
+                    if (isExamMode) {
+                        val urgent = remainingSeconds <= 30
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (urgent) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.padding(end = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = "Chronomètre",
+                                    tint = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "%02d:%02d".format(remainingSeconds / 60, remainingSeconds % 60),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (currentStreak >= 2) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.padding(end = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = "Série",
+                                    tint = if (currentStreak >= 2) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = "$currentStreak",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -363,7 +439,42 @@ fun QuizScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp),
             ) {
-                if (!isAnswerSubmitted) {
+                if (isExamMode) {
+                    val isLast = currentIndex == questions.lastIndex
+                    Button(
+                        onClick = {
+                            val chosen = selectedOption ?: return@Button
+                            userAnswers[currentIndex] = chosen
+                            if (isLast) {
+                                finishExam()
+                            } else {
+                                currentIndex += 1
+                                selectedOption = userAnswers[currentIndex]
+                            }
+                        },
+                        enabled = selectedOption != null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = Color.White,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("exam_next_btn"),
+                    ) {
+                        Text(
+                            text = if (isLast) "Soumettre l’examen" else "Valider et passer à la suivante",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else if (!isAnswerSubmitted) {
                     Button(
                         onClick = {
                             val chosen = selectedOption ?: return@Button
@@ -436,6 +547,9 @@ private fun QuizSummaryView(
     score: Int,
     xpEarned: Int,
     elapsedSeconds: Int,
+    isExamMode: Boolean,
+    timedOut: Boolean,
+    retakeLocked: Boolean,
     onRetake: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -444,6 +558,9 @@ private fun QuizSummaryView(
     val fraction = score.toFloat() / total.toFloat()
     val percentage = (fraction * 100).toInt()
     val verdict = when {
+        isExamMode && percentage >= 60 -> "Examen réussi !"
+        isExamMode && timedOut -> "Temps écoulé — examen remis"
+        isExamMode -> "Examen non validé (< 60%)"
         percentage >= 80 -> "Excellent résultat !"
         percentage >= 60 -> "Très bon travail !"
         else -> "Continuez sur cette lancée"
@@ -533,17 +650,33 @@ private fun QuizSummaryView(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedButton(
-                    onClick = onRetake,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("quiz_retake_btn"),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Refaire")
+                if (retakeLocked) {
+                    OutlinedButton(
+                        onClick = {},
+                        enabled = false,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("quiz_retake_locked_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Validé")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onRetake,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("quiz_retake_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Refaire")
+                    }
                 }
                 Button(
                     onClick = onBack,

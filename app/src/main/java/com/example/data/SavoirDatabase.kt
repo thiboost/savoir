@@ -11,9 +11,11 @@ import androidx.room.RoomDatabase
         LessonEntity::class,
         QuizQuestionEntity::class,
         QuizAttemptEntity::class,
+        LessonNoteEntity::class,
+        PendingSyncEntity::class,
         AppSettingEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class SavoirDatabase : RoomDatabase() {

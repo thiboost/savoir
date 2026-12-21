@@ -1,28 +1,49 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,15 +51,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.cloud.AssignmentDoc
+import com.example.data.cloud.AttendanceRecordDoc
 import com.example.data.cloud.LiveSessionDoc
 import com.example.data.cloud.ScheduledActivityDoc
 import com.example.data.cloud.SharedCourseDoc
 import com.example.data.cloud.SubmissionDoc
 import com.example.data.cloud.UserProfile
+import com.example.util.ExportHelper
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -58,6 +88,7 @@ fun ProfileSetupDialog(
         itTrack: String,
         mathLevel: String,
         physicsLevel: String,
+        privacyConsentAccepted: Boolean,
     ) -> Unit,
 ) {
     var fullName by remember(initialProfile) {
@@ -100,13 +131,18 @@ fun ProfileSetupDialog(
         )
     }
 
+    var privacyAccepted by remember(initialProfile) {
+        mutableStateOf(initialProfile?.privacyConsentAccepted ?: true)
+    }
+
     val parsedAge = ageText.trim().toIntOrNull()
     val isEmployed = employmentStatus == UserProfile.EMPLOYMENT_EMPLOYED
     val isValid = fullName.trim().length in 2..100 &&
         parsedAge != null && parsedAge in 10..110 &&
         city.trim().length in 2..80 &&
         neighborhood.trim().length in 2..80 &&
-        (!isEmployed || profession.trim().length in 2..80)
+        (!isEmployed || profession.trim().length in 2..80) &&
+        privacyAccepted
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -234,6 +270,21 @@ fun ProfileSetupDialog(
                         )
                     }
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Checkbox(
+                        checked = privacyAccepted,
+                        onCheckedChange = { privacyAccepted = it },
+                        modifier = Modifier.testTag("dialog_privacy_checkbox"),
+                    )
+                    Text(
+                        text = "J’accepte le traitement de mes informations d’inscription à des fins pédagogiques.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
@@ -252,6 +303,7 @@ fun ProfileSetupDialog(
                         itTrack,
                         mathLevel,
                         physicsLevel,
+                        privacyAccepted,
                     )
                 },
                 enabled = isValid,
@@ -371,8 +423,11 @@ fun ShareCourseDialog(
         content: String,
         keyTakeaway: String,
         url: String,
+        attachmentName: String?,
+        attachmentMime: String?,
     ) -> Unit,
 ) {
+    val context = LocalContext.current
     val initialSubject = UserProfile.SUBJECT_OPTIONS.firstOrNull {
         it.equals(defaultCategory, ignoreCase = true)
     } ?: UserProfile.SUBJECT_OPTIONS.first()
@@ -384,6 +439,21 @@ fun ShareCourseDialog(
     var content by remember { mutableStateOf("") }
     var takeaway by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var attachmentName by remember { mutableStateOf<String?>(null) }
+    var attachmentMime by remember { mutableStateOf<String?>(null) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val meta = ExportHelper.readPickedDocumentMeta(context, uri)
+            attachmentName = meta.displayName
+            attachmentMime = meta.mimeType
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -458,11 +528,24 @@ fun ShareCourseDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedButton(
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_course_pick_file_btn"),
+                ) {
+                    Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(attachmentName ?: "Joindre un fichier (PDF, vidéo, audio…)")
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onPublish(title, category, courseFormat, summary, content, takeaway, url) },
+                onClick = {
+                    onPublish(title, category, courseFormat, summary, content, takeaway, url, attachmentName, attachmentMime)
+                },
                 enabled = title.trim().length >= 2 && summary.trim().length >= 2 && content.trim().length >= 5,
                 modifier = Modifier.testTag("share_course_publish_btn"),
             ) { Text("Envoyer") }
@@ -626,6 +709,26 @@ fun SharedCourseReaderDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+                if (!course.attachmentName.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = course.attachmentName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -708,10 +811,31 @@ fun SubmitAssignmentDialog(
     assignment: AssignmentDoc,
     existingSubmission: SubmissionDoc?,
     onDismiss: () -> Unit,
-    onSubmit: (answerText: String, linkUrl: String) -> Unit,
+    onSubmit: (
+        answerText: String,
+        linkUrl: String,
+        attachmentName: String?,
+        attachmentMime: String?,
+    ) -> Unit,
 ) {
+    val context = LocalContext.current
     var answerText by remember { mutableStateOf(existingSubmission?.answerText ?: "") }
     var linkUrl by remember { mutableStateOf(existingSubmission?.linkUrl ?: "") }
+    var attachmentName by remember { mutableStateOf(existingSubmission?.attachmentName) }
+    var attachmentMime by remember { mutableStateOf(existingSubmission?.attachmentMime) }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val meta = ExportHelper.readPickedDocumentMeta(context, uri)
+            attachmentName = meta.displayName
+            attachmentMime = meta.mimeType
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -738,11 +862,22 @@ fun SubmitAssignmentDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedButton(
+                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("submit_assignment_pick_file_btn"),
+                ) {
+                    Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(attachmentName ?: "Joindre un fichier (PDF, image, doc…)")
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSubmit(answerText, linkUrl) },
+                onClick = { onSubmit(answerText, linkUrl, attachmentName, attachmentMime) },
                 enabled = answerText.trim().length >= 2,
                 modifier = Modifier.testTag("submit_assignment_confirm_btn"),
             ) { Text("Envoyer") }
@@ -807,7 +942,7 @@ fun GradeSubmissionDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CreateActivityDialog(
     onDismiss: () -> Unit,
@@ -819,6 +954,7 @@ fun CreateActivityDialog(
         targetLevel: String,
         format: String,
         dateLabel: String,
+        scheduledAtMillis: Long?,
         durationMinutes: Int,
         description: String,
         resourceUrl: String?,
@@ -831,9 +967,89 @@ fun CreateActivityDialog(
     var targetLevel by remember { mutableStateOf(ScheduledActivityDoc.TARGET_ALL_LEVELS) }
     var format by remember { mutableStateOf(ScheduledActivityDoc.FORMAT_VIDEO) }
     var dateLabel by remember { mutableStateOf("") }
+    var scheduledAtMillis by remember { mutableStateOf<Long?>(null) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     var durationText by remember { mutableStateOf("60") }
     var description by remember { mutableStateOf("") }
     var resourceUrl by remember { mutableStateOf("") }
+
+    val frenchDateFmt = remember { SimpleDateFormat("EEEE d MMM yyyy · HH'h'mm", Locale.FRANCE) }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = scheduledAtMillis ?: (System.currentTimeMillis() + 86_400_000L),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val utcMillis = datePickerState.selectedDateMillis
+                        if (utcMillis != null) {
+                            val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = utcMillis
+                            }
+                            val localCal = Calendar.getInstance().apply {
+                                val existing = scheduledAtMillis?.let { Calendar.getInstance().apply { timeInMillis = it } }
+                                set(
+                                    utcCal.get(Calendar.YEAR),
+                                    utcCal.get(Calendar.MONTH),
+                                    utcCal.get(Calendar.DAY_OF_MONTH),
+                                    existing?.get(Calendar.HOUR_OF_DAY) ?: 14,
+                                    existing?.get(Calendar.MINUTE) ?: 0,
+                                    0,
+                                )
+                                set(Calendar.MILLISECOND, 0)
+                            }
+                            scheduledAtMillis = localCal.timeInMillis
+                            dateLabel = frenchDateFmt.format(Date(localCal.timeInMillis)).replaceFirstChar { it.uppercase() }
+                        }
+                        showDatePicker = false
+                    },
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Annuler") }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val currentCal = remember(scheduledAtMillis) {
+            Calendar.getInstance().apply {
+                timeInMillis = scheduledAtMillis ?: (System.currentTimeMillis() + 86_400_000L)
+            }
+        }
+        val timePickerState = rememberTimePickerState(
+            initialHour = currentCal.get(Calendar.HOUR_OF_DAY),
+            initialMinute = currentCal.get(Calendar.MINUTE),
+            is24Hour = true,
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Choisir l’heure") },
+            text = { TimePicker(state = timePickerState) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        currentCal.set(Calendar.HOUR_OF_DAY, timePickerState.hour)
+                        currentCal.set(Calendar.MINUTE, timePickerState.minute)
+                        currentCal.set(Calendar.SECOND, 0)
+                        currentCal.set(Calendar.MILLISECOND, 0)
+                        scheduledAtMillis = currentCal.timeInMillis
+                        dateLabel = frenchDateFmt.format(Date(currentCal.timeInMillis)).replaceFirstChar { it.uppercase() }
+                        showTimePicker = false
+                    },
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Annuler") }
+            },
+        )
+    }
 
     val parsedDuration = durationText.trim().toIntOrNull()
     val isValid = title.trim().length in 2..140 &&
@@ -929,6 +1145,33 @@ fun CreateActivityDialog(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("activity_pick_date_btn"),
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Date")
+                    }
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("activity_pick_time_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Heure")
+                    }
+                }
                 OutlinedTextField(
                     value = dateLabel,
                     onValueChange = { dateLabel = it },
@@ -978,6 +1221,7 @@ fun CreateActivityDialog(
                         targetLevel,
                         format,
                         dateLabel.trim(),
+                        scheduledAtMillis,
                         duration,
                         description.trim(),
                         resourceUrl.trim().ifEmpty { null },
@@ -989,6 +1233,82 @@ fun CreateActivityDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Annuler") }
+        },
+    )
+}
+
+@Composable
+fun AttendanceDialog(
+    sessionTitle: String,
+    records: List<AttendanceRecordDoc>,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onExportCsv: () -> Unit,
+) {
+    val formatter = remember { SimpleDateFormat("dd/MM à HH:mm", Locale.FRANCE) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Présence · $sessionTitle") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    isLoading -> Text("Chargement de la feuille de présence…", style = MaterialTheme.typography.bodyMedium)
+                    records.isEmpty() -> Text("Aucun participant enregistré pour le moment.", style = MaterialTheme.typography.bodyMedium)
+                    else -> {
+                        Text(
+                            "${records.size} participant(s) enregistré(s)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        records.forEach { rec ->
+                            val timeText = rec.joinedAt?.toDate()?.let { formatter.format(it) } ?: "—"
+                            val statusText = if (rec.status == AttendanceRecordDoc.STATUS_PRESENT) "Présent" else "Parti"
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(rec.studentName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text("Arrivée : $timeText", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text(
+                                        statusText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (rec.status == AttendanceRecordDoc.STATUS_PRESENT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onExportCsv,
+                enabled = records.isNotEmpty(),
+                modifier = Modifier.testTag("export_attendance_csv_btn"),
+            ) {
+                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Export CSV")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Fermer") }
         },
     )
 }

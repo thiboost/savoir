@@ -24,15 +24,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,10 +58,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.CourseRepository
 import com.example.data.QuizAttemptEntity
 import com.example.data.cloud.UserProfile
 import com.example.ui.CourseUiModel
@@ -61,6 +71,7 @@ import com.example.ui.SavoirUiState
 import com.example.ui.components.CourseCoverImage
 import com.example.ui.components.formatMb
 import com.example.ui.theme.SavoirExtras
+import com.example.util.ExportHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -75,6 +86,10 @@ fun OfflineScreen(
     onEditRegistration: () -> Unit,
     onSignOut: () -> Unit,
     onSetForceOffline: (Boolean) -> Unit,
+    onSetThemeMode: (String) -> Unit = {},
+    onSyncNow: () -> Unit = {},
+    onDeleteAccount: () -> Unit = {},
+    onNotify: (String) -> Unit = {},
     onDownloadAll: () -> Unit,
     onClearAll: () -> Unit,
     onOpenCourse: (String) -> Unit,
@@ -83,7 +98,9 @@ fun OfflineScreen(
     onBrowseCatalog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var confirmClearDialog by remember { mutableStateOf(false) }
+    var confirmDeleteAccountDialog by remember { mutableStateOf(false) }
 
     val storageFraction = if (uiState.totalCatalogMb > 0f) {
         (uiState.totalDownloadedMb / uiState.totalCatalogMb).coerceIn(0f, 1f)
@@ -109,6 +126,33 @@ fun OfflineScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearDialog = false }) {
+                    Text("Annuler")
+                }
+            },
+        )
+    }
+
+    if (confirmDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAccountDialog = false },
+            title = { Text("Supprimer définitivement mon compte ?") },
+            text = {
+                Text("Votre fiche d’inscription, vos notes locales, vos tentatives de quiz et votre compte seront effacés. Cette action est irréversible.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDeleteAccountDialog = false
+                        onDeleteAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_account_btn"),
+                ) {
+                    Text("Supprimer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAccountDialog = false }) {
                     Text("Annuler")
                 }
             },
@@ -445,6 +489,207 @@ fun OfflineScreen(
             item { accountCard(Modifier) }
             item { connectivityCard(Modifier) }
             item { storageCard(Modifier) }
+        }
+
+        // Theme appearance selector
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text("Apparence", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            CourseRepository.THEME_SYSTEM to "Système",
+                            CourseRepository.THEME_LIGHT to "Clair",
+                            CourseRepository.THEME_DARK to "Sombre",
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = uiState.themeMode == mode,
+                                onClick = { onSetThemeMode(mode) },
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("theme_mode_$mode"),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Offline sync queue card
+        item {
+            val pendingCount = uiState.pendingSyncItems.size
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text("Synchronisation hors-ligne", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = if (pendingCount == 0) "À jour" else "$pendingCount en attente",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (pendingCount == 0) SavoirExtras.semantic.success else MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = if (pendingCount == 0) {
+                            "Tous vos messages de classe et résultats de quiz sont synchronisés."
+                        } else {
+                            "$pendingCount élément(s) enregistré(s) localement seront envoyés automatiquement dès le retour du réseau."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = onSyncNow,
+                        enabled = !uiState.isOffline && pendingCount > 0,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_queue_now_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Synchroniser maintenant")
+                    }
+                }
+            }
+        }
+
+        // Gradebook & PDF certificates summary
+        val eligibleCerts = uiState.courses.filter { it.progressFraction >= 1f || (it.bestQuizScorePercent ?: 0) >= 60 }
+        item {
+            val examCount = uiState.quizAttempts.count { it.isExamMode }
+            val avg = uiState.averageQuizScorePercent?.let { "$it%" } ?: "—"
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text("Relevé de notes & Attestations", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Moyenne générale", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(avg, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Examens passés", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$examCount", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Attestations", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${eligibleCerts.size}", style = MaterialTheme.typography.headlineSmall, color = SavoirExtras.semantic.success, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (eligibleCerts.isNotEmpty()) {
+                        eligibleCerts.take(3).forEach { certCourse ->
+                            OutlinedButton(
+                                onClick = {
+                                    ExportHelper.generateCertificatePdfAndShare(
+                                        context = context,
+                                        studentName = userDisplayName,
+                                        courseTitle = certCourse.course.title,
+                                        category = certCourse.course.category,
+                                        level = certCourse.course.level,
+                                        completionPercent = (certCourse.progressFraction * 100).toInt(),
+                                        bestScorePercent = certCourse.bestQuizScorePercent,
+                                    ).onSuccess {
+                                        onNotify("Attestation PDF prête à partager.")
+                                    }.onFailure {
+                                        onNotify("Erreur lors de la création du PDF.")
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp), tint = SavoirExtras.semantic.success)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("PDF · ${certCourse.course.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Privacy & Personal Data Card
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Text("Confidentialité & Données", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "Exportez une copie de vos données personnelles (JSON) ou supprimez définitivement votre compte.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            ExportHelper.exportPersonalDataJsonAndShare(
+                                context = context,
+                                profile = userProfile,
+                                email = userEmail,
+                                attempts = uiState.quizAttempts,
+                            ).onSuccess {
+                                onNotify("Export JSON prêt à partager.")
+                            }.onFailure {
+                                onNotify("Impossible d’exporter vos données.")
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_personal_json_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Exporter mes données (JSON)")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmDeleteAccountDialog = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("delete_account_btn"),
+                    ) {
+                        Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Supprimer mon compte", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
         }
 
         // Downloaded courses section

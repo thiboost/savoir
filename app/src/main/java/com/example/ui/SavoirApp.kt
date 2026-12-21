@@ -71,6 +71,7 @@ fun SavoirApp(
     userDisplayName: String,
     userEmail: String?,
     onSignOut: () -> Unit,
+    onDeleteAccount: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -88,12 +89,19 @@ fun SavoirApp(
         }
     }
 
+    // Automatically flush offline queue when connectivity returns
+    LaunchedEffect(uiState.isOffline, uiState.pendingSyncItems.size) {
+        if (!uiState.isOffline && uiState.pendingSyncItems.isNotEmpty()) {
+            viewModel.flushSyncQueue(classroomViewModel)
+        }
+    }
+
     if (showEditRegistrationDialog) {
         ProfileSetupDialog(
             initialProfile = userProfile,
             defaultName = userDisplayName,
             onDismiss = { showEditRegistrationDialog = false },
-            onSave = { fullName, age, city, neighborhood, employmentStatus, profession, maritalStatus, role, itTrack, mathLevel, physicsLevel ->
+            onSave = { fullName, age, city, neighborhood, employmentStatus, profession, maritalStatus, role, itTrack, mathLevel, physicsLevel, privacyAccepted ->
                 classroomViewModel.saveFullProfile(
                     fullName = fullName,
                     age = age,
@@ -106,6 +114,7 @@ fun SavoirApp(
                     itTrack = itTrack,
                     mathLevel = mathLevel,
                     physicsLevel = physicsLevel,
+                    privacyConsentAccepted = privacyAccepted,
                     onSuccess = {
                         showEditRegistrationDialog = false
                         viewModel.showMessage("Fiche d’inscription mise à jour")
@@ -198,6 +207,10 @@ fun SavoirApp(
 
                             MainTab.LIVE -> ClassroomScreen(
                                 viewModel = classroomViewModel,
+                                isOffline = uiState.isOffline,
+                                pendingChatCount = uiState.pendingSyncItems.count {
+                                    it.type == com.example.data.PendingSyncEntity.TYPE_CHAT_MESSAGE
+                                },
                                 onEditProfile = { showEditRegistrationDialog = true },
                                 onSaveCourseOffline = { shared ->
                                     viewModel.saveSharedCourseOffline(
@@ -210,6 +223,16 @@ fun SavoirApp(
                                         keyTakeaway = shared.keyTakeaway,
                                         courseFormat = shared.courseFormat,
                                         resourceUrl = shared.resourceUrl.orEmpty(),
+                                    )
+                                },
+                                onSaveAllCoursesOffline = viewModel::saveAllSharedCoursesOffline,
+                                onQueueOfflineMessage = { classId, classTitle, senderName, senderRole, text ->
+                                    viewModel.enqueueOfflineChatMessage(
+                                        classroomId = classId,
+                                        classroomTitle = classTitle,
+                                        text = text,
+                                        senderName = senderName,
+                                        senderRole = senderRole,
                                     )
                                 },
                                 onNotify = viewModel::showMessage,
@@ -230,6 +253,10 @@ fun SavoirApp(
                                 onEditRegistration = { showEditRegistrationDialog = true },
                                 onSignOut = onSignOut,
                                 onSetForceOffline = viewModel::setForceOfflineMode,
+                                onSetThemeMode = viewModel::setThemeMode,
+                                onSyncNow = { viewModel.flushSyncQueue(classroomViewModel) },
+                                onDeleteAccount = onDeleteAccount,
+                                onNotify = viewModel::showMessage,
                                 onDownloadAll = viewModel::downloadAllCourses,
                                 onClearAll = viewModel::clearAllDownloads,
                                 onOpenCourse = viewModel::openCourse,
@@ -245,11 +272,13 @@ fun SavoirApp(
                                 CourseDetailScreen(
                                     item = item,
                                     isOffline = uiState.isOffline,
+                                    studentName = userDisplayName,
                                     onBack = viewModel::navigateBack,
                                     onToggleBookmark = { viewModel.toggleBookmark(item.course.id) },
                                     onToggleDownload = { viewModel.toggleOfflineDownload(item.course.id) },
                                     onOpenLesson = { lessonId -> viewModel.openLesson(item.course.id, lessonId) },
-                                    onStartQuiz = { viewModel.openQuiz(item.course.id) },
+                                    onStartQuiz = { isExamMode -> viewModel.openQuiz(item.course.id, isExamMode) },
+                                    onAttachLocalMedia = { uri -> viewModel.setCourseMediaUrl(item.course.id, uri) },
                                     onOpenOfflineManager = { viewModel.selectTab(MainTab.OFFLINE) },
                                     onNotify = viewModel::showMessage,
                                 )
@@ -260,10 +289,15 @@ fun SavoirApp(
                             val item = uiState.courses.firstOrNull { it.course.id == destination.courseId }
                             val lesson = item?.lessons?.firstOrNull { it.id == destination.lessonId }
                             if (item != null && lesson != null) {
+                                val note = uiState.notesByLesson[lesson.id]
                                 LessonReaderScreen(
                                     courseItem = item,
                                     lesson = lesson,
                                     fontScale = uiState.readerFontScale,
+                                    noteText = note?.content.orEmpty(),
+                                    noteUpdatedAt = note?.updatedAt,
+                                    onSaveNote = { content -> viewModel.saveLessonNote(lesson.id, item.course.id, content) },
+                                    onNotify = viewModel::showMessage,
                                     onBack = viewModel::navigateBack,
                                     onAdjustFontScale = viewModel::adjustReaderFontScale,
                                     onToggleComplete = { viewModel.toggleLessonCompleted(lesson.id, lesson.isCompleted) },
@@ -283,9 +317,14 @@ fun SavoirApp(
                             val item = uiState.courses.firstOrNull { it.course.id == destination.courseId }
                             val questions = uiState.questionsByCourse[destination.courseId].orEmpty()
                             if (item != null) {
+                                val alreadyPassedExam = uiState.quizAttempts.any {
+                                    it.courseId == item.course.id && it.isExamMode && it.percentage >= 60
+                                }
                                 QuizScreen(
                                     course = item.course,
                                     questions = questions,
+                                    isExamMode = destination.isExamMode,
+                                    alreadyPassedExam = alreadyPassedExam,
                                     onBack = viewModel::navigateBack,
                                     onQuizCompleted = { score, total, seconds, onXp ->
                                         viewModel.recordQuizResult(
@@ -294,6 +333,7 @@ fun SavoirApp(
                                             score = score,
                                             totalQuestions = total,
                                             durationSeconds = seconds,
+                                            isExamMode = destination.isExamMode,
                                             onXpAwarded = onXp,
                                         )
                                     },

@@ -7,6 +7,8 @@ import com.example.data.ConnectivityObserver
 import com.example.data.CourseEntity
 import com.example.data.CourseRepository
 import com.example.data.LessonEntity
+import com.example.data.LessonNoteEntity
+import com.example.data.PendingSyncEntity
 import com.example.data.QuizAttemptEntity
 import com.example.data.QuizQuestionEntity
 import com.example.data.SavoirDatabase
@@ -34,7 +36,7 @@ sealed interface AppDestination {
     data class Tab(val tab: MainTab) : AppDestination
     data class CourseDetail(val courseId: String) : AppDestination
     data class LessonReader(val courseId: String, val lessonId: String) : AppDestination
-    data class Quiz(val courseId: String) : AppDestination
+    data class Quiz(val courseId: String, val isExamMode: Boolean = false) : AppDestination
 }
 
 data class CourseUiModel(
@@ -57,9 +59,12 @@ data class SavoirUiState(
     val courses: List<CourseUiModel> = emptyList(),
     val questionsByCourse: Map<String, List<QuizQuestionEntity>> = emptyMap(),
     val quizAttempts: List<QuizAttemptEntity> = emptyList(),
+    val notesByLesson: Map<String, LessonNoteEntity> = emptyMap(),
+    val pendingSyncItems: List<PendingSyncEntity> = emptyList(),
     val deviceIsOnline: Boolean = true,
     val forceOfflineMode: Boolean = false,
     val readerFontScale: Float = 1.0f,
+    val themeMode: String = CourseRepository.THEME_SYSTEM,
     val searchQuery: String = "",
     val selectedCategory: String = CATEGORY_ALL,
     val selectedSubSection: String = SUBSECTION_ALL,
@@ -171,16 +176,19 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
         repository.allLessons,
         repository.allQuestions,
         repository.quizAttempts,
-    ) { courses, lessons, questions, attempts ->
-        CoreDataBundle(courses, lessons, questions, attempts)
+        repository.allNotes,
+    ) { courses, lessons, questions, attempts, notes ->
+        CoreDataBundle(courses, lessons, questions, attempts, notes)
     }
 
     private val prefsFlow = combine(
         connectivityObserver.observeIsOnline(),
         repository.forceOfflineMode,
         repository.readerFontScale,
-    ) { deviceOnline, forceOffline, fontScale ->
-        PrefsBundle(deviceOnline, forceOffline, fontScale)
+        repository.themeMode,
+        repository.pendingSyncItems,
+    ) { deviceOnline, forceOffline, fontScale, themeMode, pendingSync ->
+        PrefsBundle(deviceOnline, forceOffline, fontScale, themeMode, pendingSync)
     }
 
     val uiState: StateFlow<SavoirUiState> = combine(
@@ -213,9 +221,12 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
             courses = courseModels,
             questionsByCourse = questionsByCourse,
             quizAttempts = core.attempts,
+            notesByLesson = core.notes.associateBy { it.lessonId },
+            pendingSyncItems = prefs.pendingSync,
             deviceIsOnline = prefs.deviceOnline,
             forceOfflineMode = prefs.forceOffline,
             readerFontScale = prefs.fontScale,
+            themeMode = prefs.themeMode,
             searchQuery = activeFilters.searchQuery,
             selectedCategory = activeFilters.selectedCategory,
             selectedSubSection = activeFilters.selectedSubSection,
@@ -252,14 +263,14 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
         backStack.update { it + AppDestination.LessonReader(courseId, lessonId) }
     }
 
-    fun openQuiz(courseId: String) {
+    fun openQuiz(courseId: String, isExamMode: Boolean = false) {
         val state = uiState.value
         val model = state.courses.firstOrNull { it.course.id == courseId } ?: return
         if (state.isOffline && !model.course.isDownloaded) {
             emitMessage("Téléchargez ce cours pour lancer le quiz hors-ligne.")
             return
         }
-        backStack.update { it + AppDestination.Quiz(courseId) }
+        backStack.update { it + AppDestination.Quiz(courseId, isExamMode) }
     }
 
     fun navigateBack() {
@@ -403,12 +414,46 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            repository.setThemeMode(mode)
+        }
+    }
+
+    fun setCourseMediaUrl(courseId: String, mediaUrl: String) {
+        viewModelScope.launch {
+            repository.setCourseMediaUrl(courseId, mediaUrl)
+            emitMessage("Média local associé au cours")
+        }
+    }
+
+    fun saveLessonNote(lessonId: String, courseId: String, content: String) {
+        viewModelScope.launch {
+            repository.saveLessonNote(lessonId, courseId, content)
+            emitMessage(if (content.isBlank()) "Note supprimée" else "Note personnelle enregistrée")
+        }
+    }
+
+    fun enqueueOfflineChatMessage(
+        classroomId: String,
+        classroomTitle: String,
+        text: String,
+        senderName: String,
+        senderRole: String,
+    ) {
+        viewModelScope.launch {
+            repository.enqueueChatMessage(classroomId, classroomTitle, text, senderName, senderRole)
+            emitMessage("Message mis en file d’attente hors-ligne")
+        }
+    }
+
     fun recordQuizResult(
         courseId: String,
         courseTitle: String,
         score: Int,
         totalQuestions: Int,
         durationSeconds: Int,
+        isExamMode: Boolean = false,
         onXpAwarded: (Int) -> Unit = {},
     ) {
         viewModelScope.launch {
@@ -418,8 +463,63 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
                 score = score,
                 totalQuestions = totalQuestions,
                 durationSeconds = durationSeconds,
+                isExamMode = isExamMode,
+            )
+            repository.enqueueQuizResult(
+                courseId = courseId,
+                courseTitle = courseTitle,
+                score = score,
+                totalQuestions = totalQuestions,
+                xpEarned = xp,
+                isExamMode = isExamMode,
             )
             onXpAwarded(xp)
+        }
+    }
+
+    fun flushSyncQueue(classroomViewModel: ClassroomViewModel) {
+        if (uiState.value.isOffline) {
+            emitMessage("Connexion requise pour synchroniser la file d’attente.")
+            return
+        }
+        viewModelScope.launch {
+            val items = repository.getPendingSyncSnapshot()
+            if (items.isEmpty()) {
+                emitMessage("Tout est déjà synchronisé")
+                return@launch
+            }
+            var synced = 0
+            for (item in items) {
+                val res = when (item.type) {
+                    PendingSyncEntity.TYPE_CHAT_MESSAGE -> classroomViewModel.sendQueuedChatMessage(
+                        classroomId = item.targetId,
+                        senderName = item.extraA,
+                        senderRole = item.extraB,
+                        text = item.payloadText,
+                    )
+                    PendingSyncEntity.TYPE_QUIZ_RESULT -> classroomViewModel.uploadSyncedQuizResult(
+                        resultId = "local_${item.id}_${item.createdAt}",
+                        courseId = item.targetId,
+                        courseTitle = item.title,
+                        score = item.intA,
+                        totalQuestions = item.intB,
+                        xpEarned = item.intC,
+                        isExamMode = item.flag,
+                    )
+                    else -> Result.success(Unit)
+                }
+                if (res.isSuccess) {
+                    repository.removePendingSync(item.id)
+                    synced++
+                } else {
+                    repository.markPendingSyncError(item.id, res.exceptionOrNull()?.message ?: "Erreur réseau")
+                }
+            }
+            if (synced > 0) {
+                emitMessage("$synced élément(s) synchronisé(s) avec le cloud")
+            } else {
+                emitMessage("Synchronisation reportée — réessayez en ligne")
+            }
         }
     }
 
@@ -450,6 +550,30 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun saveAllSharedCoursesOffline(items: List<com.example.data.cloud.SharedCourseDoc>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            items.forEach { shared ->
+                repository.importSharedCourseOffline(
+                    sharedId = shared.id.ifBlank { shared.title.hashCode().toString() },
+                    title = shared.title,
+                    subtitle = shared.summary,
+                    category = shared.category,
+                    authorName = shared.authorName,
+                    content = shared.content,
+                    keyTakeaway = shared.keyTakeaway,
+                    courseFormat = shared.courseFormat,
+                    resourceUrl = shared.resourceUrl.orEmpty(),
+                )
+            }
+            emitMessage("${items.size} cours partagés enregistrés hors-ligne")
+        }
+    }
+
+    suspend fun wipeAllUserLocalData() {
+        repository.wipeAllUserLocalData()
+    }
+
     fun showMessage(message: String) {
         emitMessage(message)
     }
@@ -463,11 +587,14 @@ class SavoirViewModel(application: Application) : AndroidViewModel(application) 
         val lessons: List<LessonEntity>,
         val questions: List<QuizQuestionEntity>,
         val attempts: List<QuizAttemptEntity>,
+        val notes: List<LessonNoteEntity>,
     )
 
     private data class PrefsBundle(
         val deviceOnline: Boolean,
         val forceOffline: Boolean,
         val fontScale: Float,
+        val themeMode: String,
+        val pendingSync: List<PendingSyncEntity>,
     )
 }

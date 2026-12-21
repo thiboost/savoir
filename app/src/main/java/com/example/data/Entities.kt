@@ -113,9 +113,40 @@ data class QuizAttemptEntity(
     val durationSeconds: Int,
     val timestamp: Long = System.currentTimeMillis(),
     val xpEarned: Int,
+    val isExamMode: Boolean = false,
 ) {
     val percentage: Int
         get() = if (totalQuestions == 0) 0 else ((score * 100f) / totalQuestions).toInt()
+}
+
+@Entity(tableName = "lesson_notes")
+data class LessonNoteEntity(
+    @PrimaryKey val lessonId: String,
+    val courseId: String,
+    val content: String,
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "pending_sync")
+data class PendingSyncEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: String,
+    val targetId: String,
+    val title: String,
+    val payloadText: String,
+    val extraA: String = "",
+    val extraB: String = "",
+    val intA: Int = 0,
+    val intB: Int = 0,
+    val intC: Int = 0,
+    val flag: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val lastError: String? = null,
+) {
+    companion object {
+        const val TYPE_CHAT_MESSAGE = "chat_message"
+        const val TYPE_QUIZ_RESULT = "quiz_result"
+    }
 }
 
 @Entity(tableName = "app_settings")

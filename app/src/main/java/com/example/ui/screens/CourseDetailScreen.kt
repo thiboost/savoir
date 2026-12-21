@@ -1,8 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -34,14 +35,13 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,18 +69,22 @@ import com.example.data.CourseEntity
 import com.example.data.LessonEntity
 import com.example.ui.CourseUiModel
 import com.example.ui.components.CourseCoverImage
+import com.example.ui.components.CourseMediaPlayerCard
 import com.example.ui.components.formatMb
 import com.example.ui.theme.SavoirExtras
+import com.example.util.ExportHelper
 
 @Composable
 fun CourseDetailScreen(
     item: CourseUiModel,
     isOffline: Boolean,
+    studentName: String = "Participant",
     onBack: () -> Unit,
     onToggleBookmark: () -> Unit,
     onToggleDownload: () -> Unit,
     onOpenLesson: (String) -> Unit,
-    onStartQuiz: () -> Unit,
+    onStartQuiz: (isExamMode: Boolean) -> Unit,
+    onAttachLocalMedia: (String) -> Unit = {},
     onOpenOfflineManager: () -> Unit,
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -88,6 +92,21 @@ fun CourseDetailScreen(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val isAudioGroup = item.course.format == CourseEntity.FORMAT_AUDIO_GROUP
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            onAttachLocalMedia(uri.toString())
+            onNotify("Média local associé pour la lecture hors-ligne.")
+        }
+    }
 
     val isLockedOffline = isOffline && !item.course.isDownloaded
     val animatedProgress by animateFloatAsState(
@@ -236,81 +255,16 @@ fun CourseDetailScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                // Course format card (Vidéo / Audio groupé)
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = if (isAudioGroup) {
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                // Inline native Video/Audio player & zero-permission local media picker
+                CourseMediaPlayerCard(
+                    mediaUrl = item.course.mediaUrl,
+                    isAudioGroup = isAudioGroup,
+                    isOffline = isOffline,
+                    onPickLocalMedia = {
+                        mediaPicker.launch(arrayOf("video/*", "audio/*"))
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isAudioGroup) MaterialTheme.colorScheme.secondary
-                                    else MaterialTheme.colorScheme.primary
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (isAudioGroup) Icons.Rounded.GraphicEq else Icons.Rounded.Videocam,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isAudioGroup) "Format : Audio groupé" else "Format : Cours vidéo",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (isAudioGroup) {
-                                    "Idéal pour écouter et échanger en groupe à faible débit."
-                                } else {
-                                    "Leçons illustrées et démonstrations vidéo guidées."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (item.course.mediaUrl.isNotBlank() && !isOffline) {
-                            OutlinedButton(
-                                onClick = {
-                                    val url = item.course.mediaUrl.trim()
-                                    val safeUrl = if (url.startsWith("http://") || url.startsWith("https://")) {
-                                        url
-                                    } else {
-                                        "https://$url"
-                                    }
-                                    runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
-                                        context.startActivity(intent)
-                                    }.onFailure {
-                                        onNotify("Impossible d’ouvrir le lien externe.")
-                                    }
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.testTag("course_open_media_btn"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Ouvrir")
-                            }
-                        }
-                    }
-                }
+                    onNotify = onNotify,
+                )
 
                 // Offline locked notice if not downloaded and offline
                 if (isLockedOffline) {
@@ -559,7 +513,7 @@ fun CourseDetailScreen(
                     }
 
                     Button(
-                        onClick = onStartQuiz,
+                        onClick = { onStartQuiz(false) },
                         enabled = !isLockedOffline && item.questionCount > 0,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
@@ -585,6 +539,58 @@ fun CourseDetailScreen(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
+                    }
+
+                    OutlinedButton(
+                        onClick = { onStartQuiz(true) },
+                        enabled = !isLockedOffline && item.questionCount > 0,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("start_course_exam_btn"),
+                    ) {
+                        Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Mode examen chronométré (+50 XP)")
+                    }
+
+                    if (item.progressFraction >= 1f || (item.bestQuizScorePercent ?: 0) >= 60) {
+                        OutlinedButton(
+                            onClick = {
+                                ExportHelper.generateCertificatePdfAndShare(
+                                    context = context,
+                                    studentName = studentName,
+                                    courseTitle = item.course.title,
+                                    category = item.course.category,
+                                    level = item.course.level,
+                                    completionPercent = (item.progressFraction * 100).toInt(),
+                                    bestScorePercent = item.bestQuizScorePercent,
+                                ).onSuccess {
+                                    onNotify("Attestation PDF générée et prête à partager.")
+                                }.onFailure {
+                                    onNotify("Impossible de générer l’attestation PDF.")
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, SavoirExtras.semantic.success),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("export_certificate_pdf_btn"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.PictureAsPdf,
+                                contentDescription = null,
+                                tint = SavoirExtras.semantic.success,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                "Télécharger mon attestation (PDF)",
+                                color = SavoirExtras.semantic.success,
+                            )
+                        }
                     }
                 }
             }

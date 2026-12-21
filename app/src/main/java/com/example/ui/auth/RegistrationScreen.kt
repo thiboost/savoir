@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -77,6 +78,7 @@ fun RegistrationScreen(
         itTrack: String,
         mathLevel: String,
         physicsLevel: String,
+        privacyConsentAccepted: Boolean,
     ) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
@@ -125,6 +127,9 @@ fun RegistrationScreen(
             initialProfile?.physicsLevel?.takeIf { it in UserProfile.LEVEL_OPTIONS }
                 ?: UserProfile.LEVEL_BEGINNER
         )
+    }
+    var privacyConsentAccepted by remember(initialProfile) {
+        mutableStateOf(initialProfile?.privacyConsentAccepted ?: false)
     }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
@@ -526,6 +531,31 @@ fun RegistrationScreen(
                             }
                         }
                     }
+                    // Privacy consent
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Checkbox(
+                                checked = privacyConsentAccepted,
+                                onCheckedChange = {
+                                    privacyConsentAccepted = it
+                                    localValidationError = null
+                                },
+                                modifier = Modifier.testTag("reg_privacy_checkbox"),
+                            )
+                            Text(
+                                text = "J’accepte que mes informations personnelles (nom, âge, lieu, quartier, profession, situation matrimoniale et niveaux) soient enregistrées de manière sécurisée pour la gestion pédagogique Savoir.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -563,6 +593,8 @@ fun RegistrationScreen(
                             localValidationError = "Veuillez indiquer votre quartier."
                         isEmployed && trimmedProf.length < 2 ->
                             localValidationError = "Veuillez renseigner votre profession puisque vous travaillez."
+                        !privacyConsentAccepted ->
+                            localValidationError = "Veuillez accepter la politique de confidentialité pour finaliser votre inscription."
                         else -> {
                             localValidationError = null
                             onSubmit(
@@ -577,6 +609,7 @@ fun RegistrationScreen(
                                 itTrack,
                                 mathLevel,
                                 physicsLevel,
+                                privacyConsentAccepted,
                             )
                         }
                     }

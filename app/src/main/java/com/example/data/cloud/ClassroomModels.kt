@@ -23,6 +23,9 @@ data class UserProfile(
     val itTrack: String = IT_TRACK_PROGRAMMATION,
     val mathLevel: String = LEVEL_BEGINNER,
     val physicsLevel: String = LEVEL_BEGINNER,
+    val privacyConsentAccepted: Boolean = false,
+    val isSuspended: Boolean = false,
+    val isVerifiedMember: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -111,6 +114,7 @@ data class ScheduledActivityDoc(
     val targetLevel: String = TARGET_ALL_LEVELS,
     val format: String = FORMAT_VIDEO,
     val dateLabel: String = "",
+    val scheduledAtMillis: Long? = null,
     val durationMinutes: Long = 60L,
     val description: String = "",
     val resourceUrl: String? = null,
@@ -224,6 +228,8 @@ data class SharedCourseDoc(
     val content: String = "",
     val keyTakeaway: String = "",
     val resourceUrl: String? = null,
+    val attachmentName: String? = null,
+    val attachmentMime: String? = null,
     val teacherUid: String = "",
     val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -296,6 +302,8 @@ data class SubmissionDoc(
     val teacherUid: String = "",
     val answerText: String = "",
     val linkUrl: String? = null,
+    val attachmentName: String? = null,
+    val attachmentMime: String? = null,
     val status: String = STATUS_SUBMITTED,
     val grade: String? = null,
     val teacherFeedback: String? = null,
@@ -308,3 +316,49 @@ data class SubmissionDoc(
         const val STATUS_GRADED = "graded"
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceRecordDoc(
+    @DocumentId val id: String = "",
+    val classroomId: String = "",
+    val sessionId: String = "",
+    val studentUid: String = "",
+    val studentName: String = "",
+    val teacherUid: String = "",
+    val status: String = STATUS_PRESENT,
+    @ServerTimestamp val joinedAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    companion object {
+        const val STATUS_PRESENT = "present"
+        const val STATUS_LEFT = "left"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AuditLogDoc(
+    @DocumentId val id: String = "",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val action: String = "",
+    val targetLabel: String = "",
+    val details: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class QuizResultDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val courseId: String = "",
+    val courseTitle: String = "",
+    val score: Long = 0L,
+    val totalQuestions: Long = 1L,
+    val percentage: Long = 0L,
+    val xpEarned: Long = 0L,
+    val isExamMode: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)

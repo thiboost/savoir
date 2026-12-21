@@ -27,13 +27,16 @@ import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Videocam
@@ -63,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -70,8 +74,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.cloud.AssignmentDoc
+import com.example.data.cloud.AttendanceRecordDoc
 import com.example.data.cloud.ChatMessageDoc
 import com.example.data.cloud.ClassroomDoc
+import com.example.data.cloud.LiveSessionDoc
 import com.example.data.cloud.SharedCourseDoc
 import com.example.data.cloud.SubmissionDoc
 import com.example.data.cloud.UserProfile
@@ -80,6 +86,7 @@ import com.example.ui.ClassroomSection
 import com.example.ui.ClassroomViewModel
 import com.example.ui.CloudUiState
 import com.example.ui.theme.SavoirExtras
+import com.example.util.ExportHelper
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -87,12 +94,18 @@ import java.util.Locale
 @Composable
 fun ClassroomScreen(
     viewModel: ClassroomViewModel,
+    isOffline: Boolean = false,
+    pendingChatCount: Int = 0,
     onEditProfile: () -> Unit,
     onSaveCourseOffline: (SharedCourseDoc) -> Unit,
+    onSaveAllCoursesOffline: (List<SharedCourseDoc>) -> Unit = {},
+    onQueueOfflineMessage: (classroomId: String, classroomTitle: String, senderName: String, senderRole: String, text: String) -> Unit = { _, _, _, _, _ -> },
     onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val classroomsState by viewModel.classroomsState.collectAsStateWithLifecycle()
     val selectedClassroomId by viewModel.selectedClassroomId.collectAsStateWithLifecycle()
     val selectedSection by viewModel.selectedSection.collectAsStateWithLifecycle()
@@ -120,6 +133,9 @@ fun ClassroomScreen(
     var showCreateAssignmentDialog by remember { mutableStateOf(false) }
     var submittingAssignment by remember { mutableStateOf<Pair<AssignmentDoc, SubmissionDoc?>?>(null) }
     var gradingSubmission by remember { mutableStateOf<SubmissionDoc?>(null) }
+    var attendanceSession by remember { mutableStateOf<LiveSessionDoc?>(null) }
+    var attendanceRecords by remember { mutableStateOf<List<AttendanceRecordDoc>>(emptyList()) }
+    var isLoadingAttendance by remember { mutableStateOf(false) }
 
     if (showCreateClassDialog) {
         CreateClassroomDialog(
@@ -166,7 +182,7 @@ fun ClassroomScreen(
         ShareCourseDialog(
             defaultCategory = activeClassroom.subject,
             onDismiss = { showShareCourseDialog = false },
-            onPublish = { title, category, courseFormat, summary, content, takeaway, url ->
+            onPublish = { title, category, courseFormat, summary, content, takeaway, url, attName, attMime ->
                 viewModel.publishSharedCourse(
                     classroom = activeClassroom,
                     authorName = effectiveName,
@@ -178,6 +194,8 @@ fun ClassroomScreen(
                     content = content,
                     keyTakeaway = takeaway,
                     resourceUrl = url,
+                    attachmentName = attName,
+                    attachmentMime = attMime,
                     onSuccess = { showShareCourseDialog = false },
                 )
             },
@@ -220,13 +238,15 @@ fun ClassroomScreen(
                 assignment = assignment,
                 existingSubmission = existing,
                 onDismiss = { submittingAssignment = null },
-                onSubmit = { answer, url ->
+                onSubmit = { answer, url, attName, attMime ->
                     viewModel.submitAssignment(
                         classroom = activeClassroom,
                         assignment = assignment,
                         studentName = effectiveName,
                         answerText = answer,
                         linkUrl = url,
+                        attachmentName = attName,
+                        attachmentMime = attMime,
                         existingSubmissionId = existing?.id,
                         onSuccess = { submittingAssignment = null },
                     )
@@ -251,6 +271,20 @@ fun ClassroomScreen(
                 },
             )
         }
+    }
+
+    attendanceSession?.let { session ->
+        AttendanceDialog(
+            sessionTitle = session.title,
+            records = attendanceRecords,
+            isLoading = isLoadingAttendance,
+            onDismiss = { attendanceSession = null },
+            onExportCsv = {
+                ExportHelper.exportAttendanceCsvAndShare(context, session.title, attendanceRecords)
+                    .onSuccess { onNotify("Feuille de présence exportée (CSV).") }
+                    .onFailure { onNotify("Impossible d’exporter la feuille de présence.") }
+            },
+        )
     }
 
     Column(
@@ -498,8 +532,18 @@ fun ClassroomScreen(
                         ClassroomSection.CHAT -> LiveChatPane(
                             messages = feed.messages,
                             currentUserId = viewModel.currentUserId,
+                            isOffline = isOffline,
+                            pendingChatCount = pendingChatCount,
+                            canModerateAll = isAdmin || currentRoom.teacherUid == viewModel.currentUserId,
                             onSendMessage = { text ->
-                                viewModel.sendMessage(currentRoom, effectiveName, effectiveRole, text)
+                                if (isOffline) {
+                                    onQueueOfflineMessage(currentRoom.id, currentRoom.title, effectiveName, effectiveRole, text)
+                                } else {
+                                    viewModel.sendMessage(currentRoom, effectiveName, effectiveRole, text)
+                                }
+                            },
+                            onDeleteMessage = { msgId ->
+                                viewModel.deleteMessage(currentRoom.id, msgId)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -510,12 +554,23 @@ fun ClassroomScreen(
                             isTeacher = currentRoom.teacherUid == viewModel.currentUserId,
                             isBusy = isBusy,
                             onCreateSession = { showCreateSessionDialog = true },
-                            onToggleJoin = { session -> viewModel.toggleJoinSession(currentRoom.id, session) },
+                            onToggleJoin = { session ->
+                                viewModel.toggleJoinSession(currentRoom.id, session, effectiveName)
+                            },
                             onToggleHandRaise = { session -> viewModel.toggleHandRaise(currentRoom.id, session) },
                             onToggleMute = { session -> viewModel.toggleMute(currentRoom.id, session) },
                             onToggleCamera = { session -> viewModel.toggleCamera(currentRoom.id, session) },
                             onStartSession = { session -> viewModel.startScheduledSession(currentRoom.id, session.id) },
                             onEndSession = { session -> viewModel.endLiveSession(currentRoom.id, session.id) },
+                            onOpenAttendance = { session ->
+                                attendanceSession = session
+                                isLoadingAttendance = true
+                                attendanceRecords = emptyList()
+                                viewModel.loadSessionAttendance(currentRoom.id, session.id) { records ->
+                                    attendanceRecords = records
+                                    isLoadingAttendance = false
+                                }
+                            },
                             onNotify = onNotify,
                             modifier = Modifier.weight(1f),
                         )
@@ -524,6 +579,7 @@ fun ClassroomScreen(
                             courses = feed.courses,
                             isBusy = isBusy,
                             onPublishClick = { showShareCourseDialog = true },
+                            onSaveAllOffline = { onSaveAllCoursesOffline(feed.courses) },
                             onReadCourse = { readingCourse = it },
                             onSaveOffline = onSaveCourseOffline,
                             modifier = Modifier.weight(1f),
@@ -631,7 +687,11 @@ private fun EmptyClassroomOnboarding(
 private fun LiveChatPane(
     messages: List<ChatMessageDoc>,
     currentUserId: String,
+    isOffline: Boolean,
+    pendingChatCount: Int,
+    canModerateAll: Boolean,
     onSendMessage: (String) -> Unit,
+    onDeleteMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var draft by remember { mutableStateOf("") }
@@ -715,6 +775,17 @@ private fun LiveChatPane(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isMine) Color.White.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if ((isMine || canModerateAll) && msg.id.isNotBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Supprimer le message",
+                                        tint = if (isMine) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.error,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onDeleteMessage(msg.id) }
+                                            .testTag("delete_chat_msg_${msg.id}"),
+                                    )
+                                }
                             }
                             Text(
                                 text = msg.text,
@@ -723,6 +794,34 @@ private fun LiveChatPane(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        if (isOffline || pendingChatCount > 0) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = when {
+                            pendingChatCount > 0 -> "$pendingChatCount message(s) en attente d’envoi dès le retour du réseau."
+                            else -> "Mode hors-ligne : vos messages seront mis en file d’attente."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
                 }
             }
         }
@@ -779,6 +878,7 @@ private fun SharedCoursesPane(
     courses: List<SharedCourseDoc>,
     isBusy: Boolean,
     onPublishClick: () -> Unit,
+    onSaveAllOffline: () -> Unit,
     onReadCourse: (SharedCourseDoc) -> Unit,
     onSaveOffline: (SharedCourseDoc) -> Unit,
     modifier: Modifier = Modifier,
@@ -789,18 +889,33 @@ private fun SharedCoursesPane(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Button(
-                onClick = onPublishClick,
-                enabled = !isBusy,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("open_share_course_dialog_btn"),
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Envoyer un cours à la classe")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onPublishClick,
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("open_share_course_dialog_btn"),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Envoyer un cours à la classe")
+                }
+                if (courses.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onSaveAllOffline,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_all_shared_courses_btn"),
+                    ) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tout sauver hors-ligne (${courses.size})")
+                    }
+                }
             }
         }
 
@@ -889,6 +1004,21 @@ private fun SharedCoursesPane(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!course.attachmentName.isNullOrBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = course.attachmentName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1038,6 +1168,13 @@ private fun AssignmentsPane(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                         }
+                                        if (!mySubmission.attachmentName.isNullOrBlank()) {
+                                            Text(
+                                                text = "Pièce jointe : ${mySubmission.attachmentName}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
                                         if (!mySubmission.teacherFeedback.isNullOrBlank()) {
                                             Text(
                                                 text = "Prof : ${mySubmission.teacherFeedback}",
@@ -1095,6 +1232,13 @@ private fun AssignmentsPane(
                                                         SavoirExtras.semantic.success
                                                     } else MaterialTheme.colorScheme.secondary,
                                                 )
+                                                if (!sub.attachmentName.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "Fichier : ${sub.attachmentName}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                }
                                             }
                                             OutlinedButton(
                                                 onClick = { onGradeSubmission(sub) },
