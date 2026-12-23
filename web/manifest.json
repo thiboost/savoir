@@ -1,0 +1,20 @@
+{
+  "name": "Savoir — Cours & Quiz Hors-ligne",
+  "short_name": "Savoir",
+  "description": "Plateforme d’apprentissage en informatique (pentesting, programmation, hacking éthique), mathématiques et physique avec quiz, examens chronométrés et mode hors-ligne.",
+  "lang": "fr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FAF7F2",
+  "theme_color": "#164E46",
+  "icons": [
+    {
+      "src": "./assets/ic_savoir_foreground.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
