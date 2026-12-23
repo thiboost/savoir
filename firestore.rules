@@ -99,6 +99,11 @@ service cloud.firestore {
              (!('privacyConsentAccepted' in data) || data.privacyConsentAccepted is bool) &&
              (!('isSuspended' in data) || data.isSuspended is bool) &&
              (!('isVerifiedMember' in data) || data.isVerifiedMember is bool) &&
+             (!('locationShared' in data) || data.locationShared is bool) &&
+             (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+             (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+             (!('locationLabel' in data) || isBoundedString(data.locationLabel, 0, 120)) &&
+             (!('locationUpdatedAtMillis' in data) || (data.locationUpdatedAtMillis is int && data.locationUpdatedAtMillis >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -258,6 +263,25 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidStudyInvitation(data) {
+      return isValidCode(data.inviteCode) &&
+             isBoundedString(data.hostUid, 1, 128) &&
+             isBoundedString(data.hostName, 1, 100) &&
+             isBoundedString(data.title, 2, 120) &&
+             data.subject in ['Informatique', 'Mathématiques', 'Physique', 'Général'] &&
+             (!('studyTopic' in data) || isBoundedString(data.studyTopic, 0, 200)) &&
+             isBoundedString(data.scheduleLabel, 1, 80) &&
+             (!('meetingUrl' in data) || isBoundedString(data.meetingUrl, 0, 500)) &&
+             (!('classroomCode' in data) || isBoundedString(data.classroomCode, 0, 24)) &&
+             (!('invitedByNote' in data) || isBoundedString(data.invitedByNote, 0, 300)) &&
+             isValidMemberList(data.participantUids, 50) &&
+             data.hostUid in data.participantUids &&
+             isValidBoundedList(data.participantNames, 50) &&
+             data.status in ['open', 'closed'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- 1. Private User Profile (Owner + Verified Admin Only) ---
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
@@ -266,7 +290,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'fullName', 'age', 'city', 'neighborhood', 'employmentStatus', 'maritalStatus', 'role', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'fullName', 'age', 'city', 'neighborhood', 'employmentStatus', 'profession', 'maritalStatus', 'role', 'itTrack', 'mathLevel', 'physicsLevel', 'privacyConsentAccepted', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'fullName', 'age', 'city', 'neighborhood', 'employmentStatus', 'profession', 'maritalStatus', 'role', 'itTrack', 'mathLevel', 'physicsLevel', 'privacyConsentAccepted', 'latitude', 'longitude', 'locationLabel', 'locationShared', 'locationUpdatedAtMillis', 'createdAt', 'updatedAt']) &&
                        incoming().userId == request.auth.uid &&
                        isValidUserProfile(incoming());
 
@@ -276,7 +300,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          (isOwner(userId) &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'fullName', 'age', 'city', 'neighborhood', 'employmentStatus', 'profession', 'maritalStatus', 'role', 'itTrack', 'mathLevel', 'physicsLevel', 'privacyConsentAccepted', 'updatedAt'])) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'fullName', 'age', 'city', 'neighborhood', 'employmentStatus', 'profession', 'maritalStatus', 'role', 'itTrack', 'mathLevel', 'physicsLevel', 'privacyConsentAccepted', 'latitude', 'longitude', 'locationLabel', 'locationShared', 'locationUpdatedAtMillis', 'updatedAt'])) ||
                          (isAdmin() &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['isSuspended', 'isVerifiedMember', 'updatedAt']))
                        );
@@ -334,6 +358,56 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'activityType', 'subject', 'subSection', 'targetLevel', 'format', 'dateLabel', 'scheduledAtMillis', 'durationMinutes', 'description', 'resourceUrl', 'status', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(activityId);
+    }
+
+    // --- 1d. Study Invitations (Inviter des camarades / amis à étudier ensemble) ---
+    match /study_invitations/{inviteId} {
+      // Anyone signed-in with the exact invite code can preview the invitation to join
+      allow get: if isSignedIn() && isValidCode(inviteId);
+
+      // Listing is restricted to host, participants, or admin
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.participantUids ||
+        resource.data.hostUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidCode(inviteId) &&
+                       incoming().keys().hasAll(['inviteCode', 'hostUid', 'hostName', 'title', 'subject', 'scheduleLabel', 'participantUids', 'participantNames', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['inviteCode', 'hostUid', 'hostName', 'title', 'subject', 'studyTopic', 'scheduleLabel', 'meetingUrl', 'classroomCode', 'invitedByNote', 'participantUids', 'participantNames', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().inviteCode == inviteId &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().participantUids.size() == 1 &&
+                       incoming().participantUids[0] == request.auth.uid &&
+                       incoming().status == 'open' &&
+                       isValidStudyInvitation(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidCode(inviteId) &&
+                       isValidStudyInvitation(incoming()) &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().hostUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'studyTopic', 'scheduleLabel', 'meetingUrl', 'classroomCode', 'invitedByNote', 'status', 'updatedAt'])) ||
+                         (existing().status == 'open' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participantNames', 'updatedAt']) &&
+                           !(request.auth.uid in existing().participantUids) &&
+                           request.auth.uid in incoming().participantUids &&
+                           incoming().participantUids.hasAll(existing().participantUids) &&
+                           incoming().participantUids.size() == existing().participantUids.size() + 1 &&
+                           incoming().participantNames.size() <= 50) ||
+                         (request.auth.uid in existing().participantUids &&
+                           request.auth.uid != existing().hostUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participantNames', 'updatedAt']) &&
+                           !(request.auth.uid in incoming().participantUids) &&
+                           existing().participantUids.hasAll(incoming().participantUids) &&
+                           incoming().participantUids.size() == existing().participantUids.size() - 1)
+                       );
+
+      allow delete: if isSignedIn() && isValidCode(inviteId) && (existing().hostUid == request.auth.uid || isAdmin());
     }
 
     // --- 2. Classrooms ---

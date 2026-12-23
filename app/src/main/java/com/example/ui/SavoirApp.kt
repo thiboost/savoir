@@ -255,6 +255,10 @@ fun SavoirApp(
                                 onSetForceOffline = viewModel::setForceOfflineMode,
                                 onSetThemeMode = viewModel::setThemeMode,
                                 onSyncNow = { viewModel.flushSyncQueue(classroomViewModel) },
+                                onShareLocation = { lat, lon, label, ts ->
+                                    classroomViewModel.updateUserLocation(lat, lon, label, ts)
+                                },
+                                onClearLocation = { classroomViewModel.clearUserLocation() },
                                 onDeleteAccount = onDeleteAccount,
                                 onNotify = viewModel::showMessage,
                                 onDownloadAll = viewModel::downloadAllCourses,

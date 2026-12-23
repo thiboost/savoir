@@ -11,6 +11,7 @@ import com.example.data.cloud.ClassroomRepository
 import com.example.data.cloud.LiveSessionDoc
 import com.example.data.cloud.ScheduledActivityDoc
 import com.example.data.cloud.SharedCourseDoc
+import com.example.data.cloud.StudyInvitationDoc
 import com.example.data.cloud.SubmissionDoc
 import com.example.data.cloud.UserProfile
 import com.example.data.cloud.friendlyFirestoreMessage
@@ -37,6 +38,7 @@ enum class ClassroomSection {
     SESSIONS,
     COURSES,
     ASSIGNMENTS,
+    INVITES,
 }
 
 sealed interface CloudUiState<out T> {
@@ -155,6 +157,18 @@ class ClassroomViewModel(
 
     val activitiesState: StateFlow<CloudUiState<List<ScheduledActivityDoc>>> = repository.observeActivities(currentUserId)
         .map<List<ScheduledActivityDoc>, CloudUiState<List<ScheduledActivityDoc>>> { CloudUiState.Success(it) }
+        .catch { error ->
+            val root = error.unwrapFirestoreOrRethrow()
+            emit(CloudUiState.Error(friendlyFirestoreMessage(root)))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = CloudUiState.Loading,
+        )
+
+    val studyInvitationsState: StateFlow<CloudUiState<List<StudyInvitationDoc>>> = repository.observeStudyInvitations(currentUserId)
+        .map<List<StudyInvitationDoc>, CloudUiState<List<StudyInvitationDoc>>> { CloudUiState.Success(it) }
         .catch { error ->
             val root = error.unwrapFirestoreOrRethrow()
             emit(CloudUiState.Error(friendlyFirestoreMessage(root)))
@@ -688,6 +702,101 @@ class ClassroomViewModel(
                 .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
         }
     }
+
+    fun updateUserLocation(latitude: Double, longitude: Double, label: String, updatedAtMillis: Long) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.updateUserLocation(latitude, longitude, label, updatedAtMillis)
+                .onSuccess { _events.tryEmit("Position approximative enregistrée") }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
+    }
+
+    fun clearUserLocation() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.clearUserLocation()
+                .onSuccess { _events.tryEmit("Position supprimée de votre fiche") }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
+    }
+
+    fun createStudyInvitation(
+        hostName: String,
+        title: String,
+        subject: String,
+        studyTopic: String,
+        scheduleLabel: String,
+        classroomCode: String?,
+        invitedByNote: String,
+        onCreated: (StudyInvitationDoc) -> Unit,
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.createStudyInvitation(
+                hostName = hostName.ifBlank { defaultDisplayName },
+                title = title,
+                subject = subject,
+                studyTopic = studyTopic.ifBlank { null },
+                scheduleLabel = scheduleLabel,
+                classroomCode = classroomCode,
+                invitedByNote = invitedByNote.ifBlank { null },
+            ).onSuccess { created ->
+                _events.tryEmit("Invitation créée ! Code : ${created.inviteCode}")
+                onCreated(created)
+            }.onFailure { error ->
+                _events.tryEmit(error.message ?: friendlyFirestoreMessage(error))
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun joinStudyInvitation(code: String, participantName: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.joinStudyInvitationByCode(code, participantName.ifBlank { defaultDisplayName })
+                .onSuccess { invite ->
+                    _events.tryEmit("Vous avez rejoint « ${invite.title} »")
+                    onSuccess()
+                }.onFailure { error ->
+                    _events.tryEmit(error.message ?: friendlyFirestoreMessage(error))
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun leaveStudyInvitation(invite: StudyInvitationDoc, participantName: String) {
+        viewModelScope.launch {
+            repository.leaveStudyInvitation(invite, participantName.ifBlank { defaultDisplayName })
+                .onSuccess { _events.tryEmit("Vous avez quitté la séance") }
+                .onFailure { _events.tryEmit(errorMessageOrFriendly(it)) }
+        }
+    }
+
+    fun setStudyInvitationStatus(inviteId: String, status: String) {
+        viewModelScope.launch {
+            repository.setStudyInvitationStatus(inviteId, status)
+                .onSuccess {
+                    _events.tryEmit(
+                        if (status == StudyInvitationDoc.STATUS_CLOSED) "Invitation clôturée" else "Invitation rouverte"
+                    )
+                }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun deleteStudyInvitation(inviteId: String) {
+        viewModelScope.launch {
+            repository.deleteStudyInvitation(inviteId)
+                .onSuccess { _events.tryEmit("Invitation supprimée") }
+                .onFailure { _events.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    private fun errorMessageOrFriendly(error: Throwable): String =
+        error.message?.takeIf { it.isNotBlank() } ?: friendlyFirestoreMessage(error)
 
     companion object {
         private const val STOP_TIMEOUT_MS = 5000L

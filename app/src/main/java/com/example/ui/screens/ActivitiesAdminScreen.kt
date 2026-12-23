@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.EventNote
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Schedule
@@ -96,6 +97,7 @@ import com.example.ui.ClassroomViewModel
 import com.example.ui.CloudUiState
 import com.example.ui.theme.SavoirExtras
 import com.example.util.ExportHelper
+import com.example.util.LocationHelper
 import com.example.util.ReminderHelper
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -239,6 +241,12 @@ fun ActivitiesAdminScreen(
                     text = { Text("Journal") },
                     modifier = Modifier.testTag("agenda_tab_audit"),
                 )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Carte") },
+                    modifier = Modifier.testTag("agenda_tab_locations"),
+                )
             }
         }
 
@@ -258,6 +266,7 @@ fun ActivitiesAdminScreen(
                 onNotify = onNotify,
             )
             isAdmin && selectedTab == 2 -> AdminAuditLogsPane(state = auditLogsState)
+            isAdmin && selectedTab == 3 -> AdminLocationsPane(state = allUsersState, onNotify = onNotify)
             else -> ActivitiesListPane(
                 state = activitiesState,
                 isAdmin = isAdmin,
@@ -1263,11 +1272,39 @@ private fun AdminUserDetailCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (canModerate) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            val localContext = LocalContext.current
+            val hasGps = profile.locationShared && profile.latitude != null && profile.longitude != null
+            if (hasGps) {
+                InfoLine(
+                    icon = Icons.Rounded.LocationOn,
+                    text = "GPS partagé : ${String.format(Locale.US, "%.4f, %.4f", profile.latitude ?: 0.0, profile.longitude ?: 0.0)}" +
+                        (profile.locationLabel?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val lat = profile.latitude
+                        val lon = profile.longitude
+                        if (hasGps && lat != null && lon != null) {
+                            LocationHelper.openCoordinatesInMaps(localContext, lat, lon, profile.effectiveName)
+                        } else {
+                            LocationHelper.openCityInMaps(localContext, profile.city, profile.neighborhood)
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("admin_locate_user_${profile.userId}"),
                 ) {
+                    Icon(Icons.Rounded.LocationOn, contentDescription = "Localiser", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Localiser")
+                }
+                if (canModerate) {
                     FilterChip(
                         selected = profile.isVerifiedMember,
                         onClick = onToggleVerified,

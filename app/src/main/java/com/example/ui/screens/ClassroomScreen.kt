@@ -35,9 +35,11 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
@@ -79,6 +81,7 @@ import com.example.data.cloud.ChatMessageDoc
 import com.example.data.cloud.ClassroomDoc
 import com.example.data.cloud.LiveSessionDoc
 import com.example.data.cloud.SharedCourseDoc
+import com.example.data.cloud.StudyInvitationDoc
 import com.example.data.cloud.SubmissionDoc
 import com.example.data.cloud.UserProfile
 import com.example.ui.ActiveClassroomFeed
@@ -87,6 +90,7 @@ import com.example.ui.ClassroomViewModel
 import com.example.ui.CloudUiState
 import com.example.ui.theme.SavoirExtras
 import com.example.util.ExportHelper
+import com.example.util.ShareHelper
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -110,6 +114,7 @@ fun ClassroomScreen(
     val selectedClassroomId by viewModel.selectedClassroomId.collectAsStateWithLifecycle()
     val selectedSection by viewModel.selectedSection.collectAsStateWithLifecycle()
     val activeFeedState by viewModel.activeFeedState.collectAsStateWithLifecycle()
+    val invitationsState by viewModel.studyInvitationsState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     @Suppress("DEPRECATION")
@@ -411,11 +416,45 @@ fun ClassroomScreen(
             }
             is CloudUiState.Success -> {
                 if (activeClassroom == null) {
+                    var showEmptyInviteDialog by remember { mutableStateOf(false) }
+                    var showEmptyJoinInviteDialog by remember { mutableStateOf(false) }
+                    if (showEmptyInviteDialog) {
+                        CreateStudyInviteDialog(
+                            defaultClassroom = null,
+                            onDismiss = { showEmptyInviteDialog = false },
+                            onCreate = { title, subject, topic, schedule, classCode, note ->
+                                showEmptyInviteDialog = false
+                                viewModel.createStudyInvitation(
+                                    hostName = effectiveName,
+                                    title = title,
+                                    subject = subject,
+                                    studyTopic = topic,
+                                    scheduleLabel = schedule,
+                                    classroomCode = classCode,
+                                    invitedByNote = note,
+                                    onCreated = { created ->
+                                        ShareHelper.shareStudyInvitation(context, created)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                    if (showEmptyJoinInviteDialog) {
+                        JoinStudyInviteDialog(
+                            onDismiss = { showEmptyJoinInviteDialog = false },
+                            onJoin = { code ->
+                                showEmptyJoinInviteDialog = false
+                                viewModel.joinStudyInvitation(code, effectiveName)
+                            },
+                        )
+                    }
                     EmptyClassroomOnboarding(
                         displayName = effectiveName,
                         onPickRole = onEditProfile,
                         onCreate = { showCreateClassDialog = true },
                         onJoin = { showJoinClassDialog = true },
+                        onInviteFriends = { showEmptyInviteDialog = true },
+                        onJoinInvite = { showEmptyJoinInviteDialog = true },
                     )
                     return@Column
                 }
@@ -461,6 +500,20 @@ fun ClassroomScreen(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = {
+                                ShareHelper.shareClassroomInvite(context, activeClassroom, effectiveName)
+                                    .onFailure { onNotify("Impossible d’ouvrir le menu de partage.") }
+                            },
+                            modifier = Modifier.testTag("share_class_invite_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Inviter des camarades",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                         IconButton(
                             onClick = {
@@ -512,6 +565,13 @@ fun ClassroomScreen(
                     text = { Text("Devoirs", maxLines = 1) },
                     icon = { Icon(Icons.AutoMirrored.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("tab_assignments"),
+                )
+                Tab(
+                    selected = selectedSection == ClassroomSection.INVITES,
+                    onClick = { viewModel.selectSection(ClassroomSection.INVITES) },
+                    text = { Text("Amis", maxLines = 1) },
+                    icon = { Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("tab_study_invites"),
                 )
             }
 
@@ -599,6 +659,42 @@ fun ClassroomScreen(
                             },
                             modifier = Modifier.weight(1f),
                         )
+
+                        ClassroomSection.INVITES -> StudyInvitesPane(
+                            invitationsState = invitationsState,
+                            activeClassroom = currentRoom,
+                            currentUserId = viewModel.currentUserId,
+                            isAdmin = isAdmin,
+                            isBusy = isBusy,
+                            onCreateInvite = { title, subject, topic, schedule, classCode, note ->
+                                viewModel.createStudyInvitation(
+                                    hostName = effectiveName,
+                                    title = title,
+                                    subject = subject,
+                                    studyTopic = topic,
+                                    scheduleLabel = schedule,
+                                    classroomCode = classCode,
+                                    invitedByNote = note,
+                                    onCreated = { created ->
+                                        ShareHelper.shareStudyInvitation(context, created)
+                                    },
+                                )
+                            },
+                            onJoinInvite = { code -> viewModel.joinStudyInvitation(code, effectiveName) },
+                            onJoinClassroomByCode = { code -> viewModel.joinClassroom(code) },
+                            onLeaveInvite = { invite -> viewModel.leaveStudyInvitation(invite, effectiveName) },
+                            onToggleInviteStatus = { invite ->
+                                val next = if (invite.status == StudyInvitationDoc.STATUS_OPEN) {
+                                    StudyInvitationDoc.STATUS_CLOSED
+                                } else {
+                                    StudyInvitationDoc.STATUS_OPEN
+                                }
+                                viewModel.setStudyInvitationStatus(invite.id, next)
+                            },
+                            onDeleteInvite = { invite -> viewModel.deleteStudyInvitation(invite.id) },
+                            onNotify = onNotify,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
                 }
             }
@@ -612,6 +708,8 @@ private fun EmptyClassroomOnboarding(
     onPickRole: () -> Unit,
     onCreate: () -> Unit,
     onJoin: () -> Unit,
+    onInviteFriends: () -> Unit,
+    onJoinInvite: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -650,7 +748,7 @@ private fun EmptyClassroomOnboarding(
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = "Créez une salle de classe pour inviter vos élèves ou rejoignez un cours grâce à son code.",
+                    text = "Créez une salle de classe, invitez des amis à étudier ensemble ou rejoignez un cours grâce à son code.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -669,6 +767,27 @@ private fun EmptyClassroomOnboarding(
                     Icon(Icons.Rounded.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Rejoindre avec un code")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onInviteFriends,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Inviter amis", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = onJoinInvite,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Code étude", maxLines = 1)
+                    }
                 }
                 OutlinedButton(
                     onClick = onPickRole,

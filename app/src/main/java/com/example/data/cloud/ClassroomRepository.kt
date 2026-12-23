@@ -1289,6 +1289,278 @@ class ClassroomRepository(
         }
     }
 
+    // --- Voluntary User Location Sharing ---
+    suspend fun updateUserLocation(
+        latitude: Double,
+        longitude: Double,
+        locationLabel: String,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Vous devez être connecté avec Google."))
+        val docPath = "users/$uid"
+        return try {
+            require(latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                "Coordonnées GPS invalides."
+            }
+            val cleanLabel = locationLabel.trim().take(120)
+            val updates = mutableMapOf<String, Any>(
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "locationShared" to true,
+                "locationUpdatedAtMillis" to updatedAtMillis.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (cleanLabel.isNotEmpty()) {
+                updates["locationLabel"] = cleanLabel
+            } else {
+                updates["locationLabel"] = FieldValue.delete()
+            }
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearUserLocation(): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Vous devez être connecté avec Google."))
+        val docPath = "users/$uid"
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "locationShared" to false,
+                    "latitude" to FieldValue.delete(),
+                    "longitude" to FieldValue.delete(),
+                    "locationLabel" to FieldValue.delete(),
+                    "locationUpdatedAtMillis" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Study Invitations (Inviter des camarades / amis à étudier ensemble) ---
+    fun observeStudyInvitations(userId: String): Flow<List<StudyInvitationDoc>> = flow {
+        val path = "study_invitations"
+        emitAll(
+            db.collection("study_invitations")
+                .whereArrayContains("participantUids", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(StudyInvitationDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareBy<StudyInvitationDoc> {
+                                if (it.status == StudyInvitationDoc.STATUS_OPEN) 0 else 1
+                            }.thenByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                        )
+                }
+                .catch { e -> throw handleStreamError(e, OperationType.LIST, path, userId) }
+        )
+    }
+
+    suspend fun createStudyInvitation(
+        hostName: String,
+        title: String,
+        subject: String,
+        studyTopic: String?,
+        scheduleLabel: String,
+        classroomCode: String?,
+        invitedByNote: String?,
+    ): Result<StudyInvitationDoc> {
+        var docPath = "study_invitations"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(120)
+            val cleanHostName = hostName.trim().take(100).ifEmpty { "Camarade" }
+            val validSubject = if (subject in StudyInvitationDoc.SUBJECTS) subject else "Général"
+            val cleanTopic = studyTopic?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+            val cleanSchedule = scheduleLabel.trim().take(80).ifEmpty { "À convenir ensemble" }
+            val cleanClassCode = classroomCode
+                ?.trim()
+                ?.uppercase()
+                ?.replace(Regex("[^A-Z0-9_-]"), "")
+                ?.take(24)
+                ?.takeIf { it.length >= 4 }
+            val cleanNote = invitedByNote?.trim()?.take(300)?.takeIf { it.isNotEmpty() }
+
+            require(cleanTitle.length in 2..120) { "Le titre doit contenir entre 2 et 120 caractères." }
+
+            val code = generateInviteCode()
+            val meetingUrl = "https://meet.jit.si/Savoir-Etude-$code"
+            val docRef = db.collection("study_invitations").document(code)
+            docPath = docRef.path
+
+            val payload = mapOf(
+                "inviteCode" to code,
+                "hostUid" to uid,
+                "hostName" to cleanHostName,
+                "title" to cleanTitle,
+                "subject" to validSubject,
+                "studyTopic" to cleanTopic,
+                "scheduleLabel" to cleanSchedule,
+                "meetingUrl" to meetingUrl,
+                "classroomCode" to cleanClassCode,
+                "invitedByNote" to cleanNote,
+                "participantUids" to listOf(uid),
+                "participantNames" to listOf(cleanHostName),
+                "status" to StudyInvitationDoc.STATUS_OPEN,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+
+            docRef.set(payload).await()
+            val created = StudyInvitationDoc(
+                id = code,
+                inviteCode = code,
+                hostUid = uid,
+                hostName = cleanHostName,
+                title = cleanTitle,
+                subject = validSubject,
+                studyTopic = cleanTopic,
+                scheduleLabel = cleanSchedule,
+                meetingUrl = meetingUrl,
+                classroomCode = cleanClassCode,
+                invitedByNote = cleanNote,
+                participantUids = listOf(uid),
+                participantNames = listOf(cleanHostName),
+                status = StudyInvitationDoc.STATUS_OPEN,
+            )
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinStudyInvitationByCode(rawCode: String, participantName: String): Result<StudyInvitationDoc> {
+        val code = rawCode.trim().uppercase().replace(Regex("[^A-Z0-9_-]"), "")
+        if (code.length < 4 || code.length > 24) {
+            return Result.failure(IllegalArgumentException("Le code d’invitation doit contenir entre 4 et 24 caractères."))
+        }
+        val docPath = "study_invitations/$code"
+        return try {
+            val uid = requireUserId()
+            val cleanName = participantName.trim().take(100).ifEmpty { "Camarade" }
+            val docRef = db.collection("study_invitations").document(code)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalArgumentException("Aucune invitation trouvée pour le code « $code »."))
+            }
+            val invite = snap.toObject(StudyInvitationDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return Result.failure(IllegalStateException("Impossible de lire cette invitation."))
+
+            if (uid !in invite.participantUids) {
+                if (invite.status != StudyInvitationDoc.STATUS_OPEN) {
+                    return Result.failure(IllegalStateException("Cette séance d’étude est clôturée."))
+                }
+                if (invite.participantUids.size >= 50) {
+                    return Result.failure(IllegalStateException("Cette séance a atteint sa limite de 50 participants."))
+                }
+                val updatedUids = (invite.participantUids + uid).distinct()
+                val updatedNames = (invite.participantNames + cleanName).take(50)
+                docRef.update(
+                    mapOf(
+                        "participantUids" to updatedUids,
+                        "participantNames" to updatedNames,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+                return Result.success(invite.copy(participantUids = updatedUids, participantNames = updatedNames))
+            }
+            Result.success(invite)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun leaveStudyInvitation(invite: StudyInvitationDoc, participantName: String): Result<Unit> {
+        val docPath = "study_invitations/${invite.id}"
+        return try {
+            val uid = requireUserId()
+            if (invite.hostUid == uid) {
+                return Result.failure(IllegalStateException("L’organisateur ne peut pas quitter : clôturez ou supprimez l’invitation."))
+            }
+            val updatedUids = invite.participantUids.filter { it != uid }
+            val updatedNames = invite.participantNames.toMutableList().apply {
+                val idx = indexOfFirst { it.equals(participantName.trim(), ignoreCase = true) }
+                if (idx >= 0) removeAt(idx)
+            }
+            db.collection("study_invitations").document(invite.id).update(
+                mapOf(
+                    "participantUids" to updatedUids,
+                    "participantNames" to updatedNames.take(50),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setStudyInvitationStatus(inviteId: String, status: String): Result<Unit> {
+        val docPath = "study_invitations/$inviteId"
+        return try {
+            requireUserId()
+            val validStatus = if (status == StudyInvitationDoc.STATUS_CLOSED) {
+                StudyInvitationDoc.STATUS_CLOSED
+            } else {
+                StudyInvitationDoc.STATUS_OPEN
+            }
+            db.collection("study_invitations").document(inviteId).update(
+                mapOf(
+                    "status" to validStatus,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStudyInvitation(inviteId: String): Result<Unit> {
+        val docPath = "study_invitations/$inviteId"
+        return try {
+            requireUserId()
+            db.collection("study_invitations").document(inviteId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun generateInviteCode(): String {
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val suffix = (1..5).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+        return "ETUD-$suffix"
+    }
+
     private fun generateClassroomCode(subject: String): String {
         val prefix = subject.uppercase()
             .replace(Regex("[^A-Z]"), "")

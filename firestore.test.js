@@ -742,3 +742,131 @@ test("Activities accept scheduledAtMillis and shared courses/submissions accept 
   );
 });
 
+test("User location sharing validates coordinate bounds and stays private to owner and admin", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const studentADb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const studentBDb = testEnv.authenticatedContext(STUDENT_B_UID).firestore();
+  const now = pastDate(3000);
+
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      displayName: "Fatou Ndiaye",
+      fullName: "Fatou Ndiaye",
+      age: 22,
+      city: "Abidjan",
+      neighborhood: "Cocody",
+      employmentStatus: "not_working",
+      maritalStatus: "Célibataire",
+      role: "student",
+      privacyConsentAccepted: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Invalid latitude rejected
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      latitude: 120.5,
+      longitude: -4.0,
+      locationShared: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Valid approximate coordinates accepted
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      latitude: 5.3484,
+      longitude: -4.0083,
+      locationLabel: "Cocody, Abidjan, Côte d'Ivoire",
+      locationShared: true,
+      locationUpdatedAtMillis: Date.now() - 1000,
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Another student cannot read location PII; admin can
+  await assertFails(studentBDb.collection("users").doc(STUDENT_A_UID).get());
+  await assertSucceeds(adminDb.collection("users").doc(STUDENT_A_UID).get());
+});
+
+test("Study invitations allow create, code preview, friend join, leave, close, and block outsider delete", async () => {
+  const hostDb = testEnv.authenticatedContext(STUDENT_A_UID).firestore();
+  const friendDb = testEnv.authenticatedContext(STUDENT_B_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  const adminDb = testEnv.authenticatedContext("admin_001", {
+    email: "g13502661@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const now = pastDate(3000);
+  const code = "ETUD-A7K2P";
+
+  await assertSucceeds(
+    hostDb.collection("study_invitations").doc(code).set({
+      inviteCode: code,
+      hostUid: STUDENT_A_UID,
+      hostName: "Fatou Ndiaye",
+      title: "Révision Analyse L1",
+      subject: "Mathématiques",
+      studyTopic: "Intégrales généralisées",
+      scheduleLabel: "Ce soir à 19h00",
+      meetingUrl: "https://meet.jit.si/Savoir-Etude-ETUD-A7K2P",
+      invitedByNote: "Apportez vos exercices !",
+      participantUids: [STUDENT_A_UID],
+      participantNames: ["Fatou Ndiaye"],
+      status: "open",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Friend with code can preview (get) but outsider cannot list all
+  await assertSucceeds(friendDb.collection("study_invitations").doc(code).get());
+  await assertFails(outsiderDb.collection("study_invitations").get());
+
+  // Friend joins invitation
+  await assertSucceeds(
+    friendDb.collection("study_invitations").doc(code).update({
+      participantUids: [STUDENT_A_UID, STUDENT_B_UID],
+      participantNames: ["Fatou Ndiaye", "Moussa Sarr"],
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Participant can leave
+  await assertSucceeds(
+    friendDb.collection("study_invitations").doc(code).update({
+      participantUids: [STUDENT_A_UID],
+      participantNames: ["Fatou Ndiaye"],
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Host closes invitation
+  await assertSucceeds(
+    hostDb.collection("study_invitations").doc(code).update({
+      status: "closed",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Friend cannot join closed invitation
+  await assertFails(
+    friendDb.collection("study_invitations").doc(code).update({
+      participantUids: [STUDENT_A_UID, STUDENT_B_UID],
+      participantNames: ["Fatou Ndiaye", "Moussa Sarr"],
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Outsider cannot delete; admin can
+  await assertFails(outsiderDb.collection("study_invitations").doc(code).delete());
+  await assertSucceeds(adminDb.collection("study_invitations").doc(code).delete());
+});
+
+

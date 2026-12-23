@@ -26,6 +26,11 @@ data class UserProfile(
     val privacyConsentAccepted: Boolean = false,
     val isSuspended: Boolean = false,
     val isVerifiedMember: Boolean = false,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationLabel: String? = null,
+    val locationShared: Boolean = false,
+    val locationUpdatedAtMillis: Long? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -362,3 +367,32 @@ data class QuizResultDoc(
     val isExamMode: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class StudyInvitationDoc(
+    @DocumentId val id: String = "",
+    val inviteCode: String = "",
+    val hostUid: String = "",
+    val hostName: String = "",
+    val title: String = "",
+    val subject: String = "Général",
+    val studyTopic: String? = null,
+    val scheduleLabel: String = "",
+    val meetingUrl: String? = null,
+    val classroomCode: String? = null,
+    val invitedByNote: String? = null,
+    val participantUids: List<String> = emptyList(),
+    val participantNames: List<String> = emptyList(),
+    val status: String = STATUS_OPEN,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    companion object {
+        const val STATUS_OPEN = "open"
+        const val STATUS_CLOSED = "closed"
+
+        val SUBJECTS = listOf("Informatique", "Mathématiques", "Physique", "Général")
+    }
+}
+

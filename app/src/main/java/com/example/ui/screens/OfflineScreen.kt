@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +31,8 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LocationOff
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
@@ -54,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +78,8 @@ import com.example.ui.components.CourseCoverImage
 import com.example.ui.components.formatMb
 import com.example.ui.theme.SavoirExtras
 import com.example.util.ExportHelper
+import com.example.util.LocationHelper
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -88,6 +96,8 @@ fun OfflineScreen(
     onSetForceOffline: (Boolean) -> Unit,
     onSetThemeMode: (String) -> Unit = {},
     onSyncNow: () -> Unit = {},
+    onShareLocation: (latitude: Double, longitude: Double, label: String, updatedAtMillis: Long) -> Unit = { _, _, _, _ -> },
+    onClearLocation: () -> Unit = {},
     onDeleteAccount: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     onDownloadAll: () -> Unit,
@@ -99,8 +109,36 @@ fun OfflineScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var confirmClearDialog by remember { mutableStateOf(false) }
     var confirmDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isFetchingLocation by remember { mutableStateOf(false) }
+
+    val fetchAndSaveLocation: () -> Unit = {
+        if (!isFetchingLocation) {
+            isFetchingLocation = true
+            scope.launch {
+                LocationHelper.getApproximateLocation(context)
+                    .onSuccess { res ->
+                        onShareLocation(res.latitude, res.longitude, res.label, res.updatedAtMillis)
+                    }
+                    .onFailure { err ->
+                        onNotify(err.message ?: "Impossible d’obtenir votre position.")
+                    }
+                isFetchingLocation = false
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            fetchAndSaveLocation()
+        } else {
+            onNotify("Autorisation de localisation approximative refusée.")
+        }
+    }
 
     val storageFraction = if (uiState.totalCatalogMb > 0f) {
         (uiState.totalDownloadedMb / uiState.totalCatalogMb).coerceIn(0f, 1f)
@@ -687,6 +725,88 @@ fun OfflineScreen(
                         Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Supprimer mon compte", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+
+        // Voluntary approximate location sharing card
+        item {
+            val hasShared = userProfile.locationShared && userProfile.latitude != null && userProfile.longitude != null
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                imageVector = if (hasShared) Icons.Rounded.LocationOn else Icons.Rounded.LocationOff,
+                                contentDescription = null,
+                                tint = if (hasShared) SavoirExtras.semantic.success else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text("Ma localisation (optionnelle)", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            text = if (hasShared) "Partagée" else "Désactivée",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasShared) SavoirExtras.semantic.success else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = if (hasShared) {
+                            val coords = String.format(Locale.US, "%.4f, %.4f", userProfile.latitude ?: 0.0, userProfile.longitude ?: 0.0)
+                            val labelPart = userProfile.locationLabel?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                            "Position approximative visible uniquement par l’administrateur : $coords$labelPart."
+                        } else {
+                            "Partagez volontairement votre position approximative pour que l’administrateur puisse vous localiser si nécessaire (aucun suivi en arrière-plan)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (LocationHelper.hasCoarseLocationPermission(context)) {
+                                    fetchAndSaveLocation()
+                                } else {
+                                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                }
+                            },
+                            enabled = !isFetchingLocation && !uiState.isOffline,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("share_location_btn"),
+                        ) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isFetchingLocation -> "Localisation…"
+                                    hasShared -> "Actualiser"
+                                    else -> "Partager position"
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                        if (hasShared) {
+                            OutlinedButton(
+                                onClick = onClearLocation,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("clear_location_btn"),
+                            ) {
+                                Text("Retirer")
+                            }
+                        }
                     }
                 }
             }
